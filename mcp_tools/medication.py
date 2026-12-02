@@ -8,12 +8,20 @@ from core.database import get_async_session
 from datetime import datetime, timezone, date, timedelta
 from scripts.utils import get_zoneinfo_safe, convert_utc_time_to_local_time, convert_local_time_to_utc_time
 from tasks.medication_tasks import notify_caregiver_on_missed_medication_task
-from typing import Optional, List
+from typing import Annotated, Optional, List
+from pydantic import BeforeValidator
 from scripts.medication_utils import construct_days_array_from_string, medication_days_mapping_int_to_string
 from .base import MCPBaseModel
 
-class RetrieveMedicationInput(MCPBaseModel):
-    user_id: int
+def _blank_to_none(value):
+    """Agents often send "" or "null" when there is no value."""
+    if isinstance(value, str) and value.strip().lower() in ("", "null", "none"):
+        return None
+    return value
+
+
+OptionalDate = Annotated[Optional[date], BeforeValidator(_blank_to_none)]
+
 
 @mcp.tool(
     name="retrieve_user_medications",
@@ -74,13 +82,6 @@ class MedicationSlot(MCPBaseModel):
     time: str
     days: Optional[List[str]] = None
         
-class AddMedication(MCPBaseModel):
-    user_id: int
-    name: str
-    dosage: str
-    purpose: str
-    medication_slot: list[MedicationSlot]
-
 @mcp.tool(
     name="add_user_medication",
     description=(
@@ -94,9 +95,10 @@ class AddMedication(MCPBaseModel):
         "If no days are specified, assume the medication is taken every day. and don't send days"
         "If the user only wants to take the medication for a certain period, you can specify the end_date." \
         "For example, if the user wants the reminder for a couple of days, you will send the end_date as the last day they want to take the medication. "
+        "end_date is optional, in YYYY-MM-DD format. Omit it if there is no end date."
     )
 )
-async def add_user_medication(user_id: int, name: str, dosage: str, purpose: str, end_date: datetime | None, medication_slot: list[MedicationSlot]):
+async def add_user_medication(user_id: int, name: str, dosage: str, purpose: str, medication_slot: list[MedicationSlot], end_date: OptionalDate = None):
 
     async with get_async_session() as db:
         stmt = (
@@ -144,13 +146,6 @@ async def add_user_medication(user_id: int, name: str, dosage: str, purpose: str
             "medication_id": new_med.id
         }
         
-class UpdateUserMedication(MCPBaseModel):
-    medication_id: int
-    name: str | None = None
-    dosage: str | None = None
-    purpose: str | None = None
-    medication_slot: list[MedicationSlot] | None = None
-    
 @mcp.tool(
     name="update_user_medication",
     description=(
@@ -162,6 +157,7 @@ class UpdateUserMedication(MCPBaseModel):
         "optionally, the user can specify the days they want to take the medication. "
         "days should be a list of strings. example: ['Monday', 'Wednesday', 'Friday']"
         "If no days are specified, assume the medication is taken every day. and don't send days"
+        "end_date is optional, in YYYY-MM-DD format. Omit it to keep the current end date."
     )
 )
 async def update_user_medication(
@@ -169,7 +165,8 @@ async def update_user_medication(
     name: str | None = None,
     dosage: str | None = None,
     purpose: str | None = None,
-    medication_slot: list[MedicationSlot] | None = None
+    medication_slot: list[MedicationSlot] | None = None,
+    end_date: OptionalDate = None
 ):
 
     async with get_async_session() as db:
@@ -192,6 +189,7 @@ async def update_user_medication(
         now_utc = datetime.now(timezone.utc)
         user_now = now_utc.astimezone(tz)
         user_today = user_now.date()
+        previous_end_date = old_med.end_date
         old_med.end_date = user_today
         old_med.is_active = False
         old_med.disabled_at = now_utc
@@ -201,13 +199,17 @@ async def update_user_medication(
         # 🔹 2️⃣ Create new medication starting today
         today = user_today
 
+        # Keep the existing end date unless a new one is given (an expired one is dropped)
+        if end_date is None and previous_end_date and previous_end_date >= today:
+            end_date = previous_end_date
+
         new_med = Medication(
             user_id=old_med.user_id,
             name=name if name is not None else old_med.name,
             dosage=dosage if dosage is not None else old_med.dosage,
             purpose=purpose if purpose is not None else old_med.purpose,
             start_date=today,
-            end_date=None,
+            end_date=end_date,
             notes=old_med.notes,
             side_effects=old_med.side_effects,
             is_active=True
