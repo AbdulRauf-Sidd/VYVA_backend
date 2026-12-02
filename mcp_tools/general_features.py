@@ -466,12 +466,21 @@ async def goto_page(input: GotoPageInput) -> dict:
     description=(
         "Search the web for any topic. Use this when the user asks a question that requires "
         "up-to-date or external information, such as news, events, health topics, local services, sports, etc. "
-        "Returns formatted search results with titles, URLs, and descriptions."
+        "Returns formatted search results with titles, URLs, and descriptions. "
+        "Always pass user_id so results are localised to the user's country. "
+        "num_results can be 1 to 20."
     )
 )
-async def search_web(query: str, num_results: int = 5) -> list | None:
+async def search_web(query: str, num_results: int = 5, user_id: Optional[int] = None) -> list | None:
     try:
-        return web_search(query, num_results)
+        country = None
+        if user_id is not None:
+            try:
+                async with get_async_session() as db:
+                    country = await db.scalar(select(User.country).where(User.id == user_id))
+            except Exception as e:
+                logger.warning(f"[web_search] Country lookup failed for user {user_id}: {e}")
+        return await web_search(query, num_results, country)
     except Exception as e:
         logger.error(f"[web_search] Error for query '{query}': {e}")
         return None
