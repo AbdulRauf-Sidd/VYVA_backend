@@ -21,6 +21,7 @@ from models.whatsapp_messages import WhatsappMessage
 from models.engagement import EngagementOutreach
 from admin.manual_calls import ManualCallComposeView, ManualCallStatusView
 from admin.manual_whatsapp import ManualWhatsappView, ManualWhatsappStatusView
+from admin.brain_coach import BrainCoachQuestionBankView, BrainCoachStatsView
 import os
 
 def setup_admin(app):
@@ -294,7 +295,9 @@ def setup_admin(app):
     admin.add_view(WhatsappMessageAdmin)
     admin.add_view(EngagementOutreachAdmin)
     admin.add_view(DoctorAdmin)
-    admin.add_base_view(ManualCallComposeView)
-    admin.add_base_view(ManualCallStatusView)
-    admin.add_base_view(ManualWhatsappView)
-    admin.add_base_view(ManualWhatsappStatusView)
+    admin.add_view(ManualCallComposeView)
+    admin.add_view(ManualCallStatusView)
+    admin.add_view(ManualWhatsappView)
+    admin.add_view(ManualWhatsappStatusView)
+    admin.add_view(BrainCoachQuestionBankView)
+    admin.add_view(BrainCoachStatsView)

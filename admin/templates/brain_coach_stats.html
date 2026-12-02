@@ -1,0 +1,168 @@
+{% extends "sqladmin/layout.html" %}
+{% block content %}
+{% macro name(u) %}{{ ((u.first_name or '') ~ ' ' ~ (u.last_name or '')) | trim or 'User' }} <small class="text-muted">#{{ u.id }}</small>{% endmacro %}
+{% macro pct(v) %}{{ v ~ '%' if v is not none else '-' }}{% endmacro %}
+<div class="col-12">
+  <form method="get" class="row g-2 mb-3">
+    <div class="col-md-3">
+      <select name="organization_id" class="form-select">
+        <option value="">All organizations</option>
+        {% for o in orgs %}<option value="{{ o.id }}" {% if o.id == org_id %}selected{% endif %}>{{ o.name }}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="col-md-2">
+      <select name="period" class="form-select">
+        {% for k, label in periods.items() %}<option value="{{ k }}" {% if k == period %}selected{% endif %}>{{ label }}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="col-md-3">
+      <div class="input-group">
+        <span class="input-group-text">Alert below</span>
+        <input type="number" min="1" name="threshold" class="form-control" value="{{ threshold }}">
+      </div>
+    </div>
+    <div class="col-md-2"><button class="btn btn-primary">Apply</button></div>
+  </form>
+
+  <div class="row g-3 mb-3">
+    {% for label, value in [('Users who played', totals.users), ('Questions answered', totals.answers), ('Sessions', totals.sessions), ('Average score', pct(totals.score))] %}
+    <div class="col-sm-6 col-lg-3">
+      <div class="card"><div class="card-body">
+        <div class="text-muted">{{ label }}</div>
+        <div class="h1 mb-0">{{ value }}</div>
+      </div></div>
+    </div>
+    {% endfor %}
+  </div>
+
+  <div class="card mb-3">
+    <div class="card-header">
+      <h3 class="card-title">Alerts: fewer than {{ threshold }} questions remaining</h3>
+      <span class="badge {% if alerts %}bg-red-lt{% else %}bg-green-lt{% endif %} ms-auto">{{ alerts | length }}</span>
+    </div>
+    {% if shortages %}
+    <div class="card-body">
+      <div class="alert alert-warning mb-0">
+        <div><strong>The question bank itself is below {{ threshold }}</strong> for these (affects every user in that language):<br>
+        {% for s in shortages %}<span class="badge bg-orange-lt me-1 mt-1">{{ s.language | upper }} / {{ s.category }}: {{ s.total }}</span>{% endfor %}</div>
+      </div>
+    </div>
+    {% endif %}
+    <div class="table-responsive" style="max-height:360px">
+      <table class="table table-vcenter card-table">
+        <thead><tr><th>User</th><th>Category</th><th>Language</th><th>Remaining</th><th>In question bank</th></tr></thead>
+        <tbody>
+        {% for a in alerts %}
+          <tr>
+            <td>{{ name(a.user) }}</td><td>{{ a.category }}</td><td>{{ a.language | upper }}</td>
+            <td><span class="badge {% if a.remaining == 0 %}bg-red-lt{% else %}bg-orange-lt{% endif %}">{{ a.remaining }}</span></td>
+            <td>{{ a.total }}</td>
+          </tr>
+        {% else %}
+          <tr><td colspan="5" class="text-center text-muted">No alerts</td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <div class="card-footer text-muted">Covers categories each user has played. All time, regardless of the period filter.</div>
+  </div>
+
+  <div class="row g-3 mb-3">
+    {% for title, items, note in [
+      ('Top performers', top_performers, 'Highest score, minimum ' ~ min_answers ~ ' answers in the period.'),
+      ('Most active', most_active, 'Most sessions, then most answers.')] %}
+    <div class="col-lg-6">
+      <div class="card h-100">
+        <div class="card-header"><h3 class="card-title">{{ title }}</h3></div>
+        <div class="table-responsive">
+          <table class="table table-vcenter card-table">
+            <thead><tr><th>#</th><th>User</th><th>Score</th><th>Sessions</th><th>Answers</th></tr></thead>
+            <tbody>
+            {% for r in items %}
+              <tr><td>{{ loop.index }}</td><td>{{ name(r.user) }}</td><td>{{ pct(r.score) }}</td><td>{{ r.sessions }}</td><td>{{ r.answers }}</td></tr>
+            {% else %}
+              <tr><td colspan="5" class="text-center text-muted">No users yet</td></tr>
+            {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        <div class="card-footer text-muted">{{ note }}</div>
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+
+  <div class="card mb-3">
+    <div class="card-header"><h3 class="card-title">By category</h3></div>
+    <div class="table-responsive">
+      <table class="table table-vcenter card-table">
+        <thead><tr><th>Category</th><th>Users</th><th>Sessions</th><th>Answers</th><th>Average score</th></tr></thead>
+        <tbody>
+        {% for c in categories %}
+          <tr><td>{{ c.category }}</td><td>{{ c.users }}</td><td>{{ c.sessions }}</td><td>{{ c.answers }}</td><td>{{ pct(c.score) }}</td></tr>
+        {% else %}
+          <tr><td colspan="5" class="text-center text-muted">No answers in this period</td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-header">
+      <h3 class="card-title">All users</h3>
+      <input id="user-search" class="form-control form-control-sm ms-auto" style="max-width:240px" placeholder="Search user">
+    </div>
+    <div class="table-responsive">
+      <table class="table table-vcenter card-table" id="user-table">
+        <thead>
+          <tr>
+            <th>User</th><th>Language</th><th>Answers</th><th>Sessions</th><th>Score</th><th>Last answer (UTC)</th>
+            {% for c in remaining_categories %}<th>Left: {{ c }}</th>{% endfor %}
+          </tr>
+        </thead>
+        <tbody>
+        {% for r in rows %}
+          <tr>
+            <td>{{ name(r.user) }}</td><td>{{ r.language | upper }}</td><td>{{ r.answers }}</td><td>{{ r.sessions }}</td>
+            <td>{{ pct(r.score) }}</td><td>{{ r['last'].strftime('%Y-%m-%d %H:%M') if r['last'] else '-' }}</td>
+            {% for c in remaining_categories %}
+            <td>
+              {% if c in r.remaining %}
+              <span class="badge {% if r.remaining[c] < threshold %}bg-red-lt{% else %}bg-green-lt{% endif %}">{{ r.remaining[c] }}</span>
+              {% else %}<span class="text-muted">-</span>{% endif %}
+            </td>
+            {% endfor %}
+          </tr>
+        {% else %}
+          <tr><td colspan="{{ 6 + remaining_categories | length }}" class="text-center text-muted">No users have answered questions</td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <div class="card-footer text-muted">Click a column header to sort. "-" under "Left" means the user has not played that category.</div>
+  </div>
+</div>
+
+<script>
+  (function () {
+    const table = document.getElementById("user-table");
+    const body = table.tBodies[0];
+    document.getElementById("user-search").addEventListener("input", function () {
+      const term = this.value.toLowerCase();
+      for (const row of body.rows) row.hidden = !row.cells[0].textContent.toLowerCase().includes(term);
+    });
+    table.tHead.rows[0].querySelectorAll("th").forEach(function (th, index) {
+      let ascending = false;
+      th.style.cursor = "pointer";
+      th.addEventListener("click", function () {
+        ascending = !ascending;
+        const value = row => (row.cells[index] ? row.cells[index].textContent.trim() : "");
+        Array.from(body.rows)
+          .sort((a, b) => (ascending ? 1 : -1) * value(a).localeCompare(value(b), undefined, { numeric: true }))
+          .forEach(row => body.appendChild(row));
+      });
+    });
+  })();
+</script>
+{% endblock %}

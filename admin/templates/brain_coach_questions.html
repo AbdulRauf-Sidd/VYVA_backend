@@ -1,0 +1,96 @@
+{% extends "sqladmin/layout.html" %}
+{% block content %}
+<div class="col-12">
+  <ul class="nav nav-pills mb-3">
+    {% for l in languages %}
+    <li class="nav-item">
+      <a class="nav-link {% if l == filters.language %}active{% endif %}"
+         href="?{{ dict(filters, language=l, type='', q='') | urlencode }}">{{ l | upper }}</a>
+    </li>
+    {% endfor %}
+  </ul>
+
+  <div class="card mb-3">
+    <div class="card-header"><h3 class="card-title">Questions per category and language</h3></div>
+    <div class="table-responsive">
+      <table class="table table-vcenter card-table">
+        <thead><tr><th>Category</th>{% for l in languages %}<th>{{ l | upper }}</th>{% endfor %}<th>Types in {{ filters.language | upper }}</th></tr></thead>
+        <tbody>
+        {% for c in categories %}
+          <tr>
+            <td><a href="?{{ {'language': filters.language, 'category': c} | urlencode }}">{{ c }}</a></td>
+            {% for l in languages %}
+            {% set n = pools.get((l, c), 0) %}
+            <td><span class="badge {% if n < threshold %}bg-red-lt{% else %}bg-green-lt{% endif %}">{{ n }}</span></td>
+            {% endfor %}
+            <td>
+              {% for t, n in types_by_category.get(c, []) %}
+              <a class="badge bg-blue-lt me-1 mb-1" href="?{{ {'language': filters.language, 'category': c, 'type': t} | urlencode }}">{{ t }}: {{ n }}</a>
+              {% endfor %}
+            </td>
+          </tr>
+        {% else %}
+          <tr><td colspan="{{ languages | length + 2 }}" class="text-center text-muted">No questions</td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <div class="card-footer text-muted">Red: fewer than {{ threshold }} questions.</div>
+  </div>
+
+  <div class="card">
+    <div class="card-header"><h3 class="card-title">{{ total }} question{{ '' if total == 1 else 's' }}</h3></div>
+    <div class="card-body">
+      <form method="get" class="row g-2 mb-3">
+        <input type="hidden" name="language" value="{{ filters.language }}">
+        {% for name, label, values in [('category', 'All categories', categories), ('type', 'All types', types), ('difficulty', 'All difficulties', difficulties)] %}
+        <div class="col-md-2">
+          <select name="{{ name }}" class="form-select">
+            <option value="">{{ label }}</option>
+            {% for v in values %}<option value="{{ v }}" {% if v == filters[name] %}selected{% endif %}>{{ v }}</option>{% endfor %}
+          </select>
+        </div>
+        {% endfor %}
+        <div class="col-md-4"><input name="q" class="form-control" placeholder="Search text, answer, theme or code" value="{{ filters.q }}"></div>
+        <div class="col-md-2">
+          <button class="btn btn-primary">Filter</button>
+          <a class="btn" href="?{{ {'language': filters.language} | urlencode }}">Reset</a>
+        </div>
+      </form>
+
+      <div class="table-responsive">
+        <table class="table table-vcenter">
+          <thead><tr><th>ID / Code</th><th>Category</th><th>Type</th><th>Question</th><th>Difficulty</th><th>Max score</th></tr></thead>
+          <tbody>
+          {% for q, t in rows %}
+            <tr>
+              <td>{{ q.id }}<br><small class="text-muted">{{ q.code or '' }}</small></td>
+              <td>{{ q.category or '-' }}{% if q.type %}<br><small class="text-muted">{{ q.type }}</small>{% endif %}</td>
+              <td>{{ t.question_type }}{% if t.theme %}<br><small class="text-muted">{{ t.theme }}</small>{% endif %}</td>
+              <td style="min-width:320px">
+                <div style="white-space:pre-line">{{ t.question_text }}</div>
+                <details class="mt-1">
+                  <summary class="text-muted">Answer and scoring</summary>
+                  <div class="mt-1" style="white-space:pre-line"><strong>Expected:</strong> {{ t.expected_answer }}</div>
+                  {% if t.scoring_logic %}<div style="white-space:pre-line"><strong>Scoring:</strong> {{ t.scoring_logic }}</div>{% endif %}
+                </details>
+              </td>
+              <td>{{ q.difficulty or '-' }}</td>
+              <td>{{ q.max_score if q.max_score is not none else '-' }}</td>
+            </tr>
+          {% else %}
+            <tr><td colspan="6" class="text-center text-muted">No questions match these filters</td></tr>
+          {% endfor %}
+          </tbody>
+        </table>
+      </div>
+
+      <div class="d-flex align-items-center gap-2">
+        {% if page > 1 %}<a class="btn btn-sm" href="?{{ dict(filters, page=page - 1) | urlencode }}">Previous</a>{% endif %}
+        <span class="text-muted">Page {{ page }} of {{ pages }}</span>
+        {% if page < pages %}<a class="btn btn-sm" href="?{{ dict(filters, page=page + 1) | urlencode }}">Next</a>{% endif %}
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
