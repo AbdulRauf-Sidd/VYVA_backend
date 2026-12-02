@@ -18,6 +18,7 @@ from models.emergency_numbers import EmergencyNumber
 from models.outbound_call_logs import OutboundCallLog
 from models.doctor import Doctor
 from models.whatsapp_messages import WhatsappMessage
+from models.engagement import EngagementOutreach
 from admin.manual_calls import ManualCallComposeView, ManualCallStatusView
 from admin.manual_whatsapp import ManualWhatsappView, ManualWhatsappStatusView
 import os
@@ -33,7 +34,7 @@ def setup_admin(app):
     )
 
     class UserAdmin(ModelView, model=User):
-        column_list = [User.id, User.first_name, User.last_name, User.phone_number, User.email, User.is_active]
+        column_list = [User.id, User.first_name, User.last_name, User.phone_number, User.email, User.is_active, User.engagement_outreach]
         column_searchable_list = [User.first_name, User.last_name, User.phone_number, User.email]
 
     class CaretakerAdmin(ModelView, model=Caretaker):
@@ -254,6 +255,19 @@ def setup_admin(app):
         can_edit = False
         can_delete = False
 
+    class EngagementOutreachAdmin(ModelView, model=EngagementOutreach):
+        column_list = [
+            EngagementOutreach.id, EngagementOutreach.sent_at, EngagementOutreach.user_id, EngagementOutreach.flow,
+            EngagementOutreach.step, EngagementOutreach.channel, EngagementOutreach.status, EngagementOutreach.outcome,
+        ]
+        column_details_list = "__all__"
+        column_sortable_list = [EngagementOutreach.id, EngagementOutreach.sent_at]
+        column_default_sort = [("sent_at", True)]
+        column_searchable_list = [EngagementOutreach.flow, EngagementOutreach.step]
+        can_create = False
+        can_edit = False
+        can_delete = False
+
     admin.add_view(UserAdmin)
     admin.add_view(CaretakerAdmin)
     admin.add_view(TwilioWhatsappTemplatesAdmin)
@@ -278,6 +292,7 @@ def setup_admin(app):
     admin.add_view(EmergencyNumberAdmin)
     admin.add_view(OutboundCallLogAdmin)
     admin.add_view(WhatsappMessageAdmin)
+    admin.add_view(EngagementOutreachAdmin)
     admin.add_view(DoctorAdmin)
     admin.add_base_view(ManualCallComposeView)
     admin.add_base_view(ManualCallStatusView)

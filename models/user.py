@@ -3,6 +3,7 @@ User model for authentication and user management.
 """
 
 from datetime import datetime
+from sqlalchemy import false as sa_false
 from sqlalchemy import Column, Integer, String, Boolean, DateTime, Text, ForeignKey, Enum as SQLEnum
 from sqlalchemy.orm import relationship
 from sqlalchemy.sql import func
@@ -79,6 +80,8 @@ class User(Base):
     medications = relationship("Medication", back_populates="user", cascade="all, delete-orphan", passive_deletes=True)
     wants_caretaker_alerts = Column(Boolean, nullable=True, default = True)
     wants_reminders = Column(Boolean, nullable=True, default=True)
+    # Opt-in for proactive engagement messages/calls (funnels). Off until enabled per user.
+    engagement_outreach = Column(Boolean, nullable=False, default=False, server_default=sa_false())
     preferred_reminder_channel = Column(String(50), nullable=True)
     medication_logs = relationship(
         "MedicationLog",

@@ -6,7 +6,7 @@ celery_app = Celery(
     settings.APP_NAME,
     broker=settings.CELERY_BROKER_URL,
     backend=settings.CELERY_RESULT_BACKEND,
-    include=["tasks.management_tasks", "tasks.medication_tasks", "tasks.onboarding_tasks", "tasks.general_functions_tasks", "tasks.brain_coach_tasks", "tasks.manual_call_tasks", "tasks.manual_whatsapp_tasks"],  # import your tasks here
+    include=["tasks.management_tasks", "tasks.medication_tasks", "tasks.onboarding_tasks", "tasks.general_functions_tasks", "tasks.brain_coach_tasks", "tasks.manual_call_tasks", "tasks.manual_whatsapp_tasks", "tasks.engagement_tasks"],  # import your tasks here
 )
 
 celery_app.conf.update(
@@ -31,6 +31,10 @@ celery_app.conf.update(
         "manual-whatsapp-dispatcher": {
             "task": "dispatch_due_manual_whatsapp",
             "schedule": crontab(),  # every minute
+        },
+        "engagement-flows": {
+            "task": "run_engagement_flows",
+            "schedule": crontab(minute=30),  # hourly, off the hour so it does not stack with the other schedulers
         },
         "weekly-brain-coach-report-scheduler": {
             "task": "send_weekly_brain_coach_reports",

@@ -10,6 +10,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.config import settings
 from core.database import get_db
+from services import checkin_whatsapp
+from services.engagement import BUTTON_PREFIX, handle_button
 from services.whatsapp_message_log import log_incoming, update_status
 from services.whatsapp_reply_handler import handle_button_payload
 from services.whatsapp_service import whatsapp_service
@@ -78,6 +80,15 @@ async def receive_webhook(request: Request, db: AsyncSession = Depends(get_db)):
                         continue
 
                     phone_number = "+" + message["from"]
+                    if button_payload.startswith((BUTTON_PREFIX, checkin_whatsapp.BUTTON_PREFIX)):
+                        handler = handle_button if button_payload.startswith(BUTTON_PREFIX) else checkin_whatsapp.handle_button
+                        try:
+                            reply = await asyncio.to_thread(handler, button_payload, message["from"])
+                            if reply:
+                                await whatsapp_service.send_text(phone_number, reply)
+                        except Exception as e:
+                            logger.error(f"Error handling engagement button '{button_payload}' from {phone_number}: {e}")
+                        continue
                     try:
                         reply = await handle_button_payload(db, phone_number, button_payload)
                         if reply:

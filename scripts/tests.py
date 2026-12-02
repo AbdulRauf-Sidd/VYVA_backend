@@ -335,3 +335,15 @@ def test_send_medication_reminder(user_id: int, to_number: str = TEST_WHATSAPP_N
 
     # The task logs any error instead of raising, so watch the output for 'error in send_whatsapp_medication_reminder'
     send_whatsapp_medication_reminder.run(payload)
+
+
+def test_engagement_flows(user_ids=None):
+    """
+    Dry run of all engagement funnels: prints what WOULD be sent or queued, writes and sends nothing.
+    Only users with engagement_outreach = true are considered. Optional: a list of user ids.
+        python -c "from scripts.tests import test_engagement_flows; test_engagement_flows([12])"
+    """
+    from tasks.engagement_tasks import run_flows
+
+    actions = run_flows(dry_run=True, user_ids=user_ids)
+    print("\n".join(actions) if actions else "Nothing would fire.")

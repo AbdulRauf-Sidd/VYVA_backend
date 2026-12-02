@@ -95,6 +95,15 @@ class TemplateTypeEnum(str, PyEnum):
     emergency_contact_alert = "emergency_contact_alert"
     otp = "otp"
     places_results = "places_results"
+    checkin_whatsapp = "checkin_whatsapp"
+    brain_coach_invite = "brain_coach_invite"
+    engagement_nudge = "engagement_nudge"
+    engagement_brain_coach = "engagement_brain_coach"
+    engagement_medication = "engagement_medication"
+    engagement_checkin_missed = "engagement_checkin_missed"
+    engagement_welcome = "engagement_welcome"
+    engagement_caretaker_help = "engagement_caretaker_help"
+    engagement_caretaker_alert = "engagement_caretaker_alert"
 
 class TwilioWhatsappTemplates(Base):
     __tablename__ = "twilio_whatsapp_templates"

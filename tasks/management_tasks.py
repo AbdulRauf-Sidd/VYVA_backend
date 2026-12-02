@@ -28,6 +28,7 @@ from services.helpers import construct_user_dynamic_variables, construct_user_no
 
 from core.config import settings
 from services.whatsapp_service import whatsapp_service
+from services.checkin_whatsapp import checkin_channel, send_session_whatsapp
 from services.meta_whatsapp_service import send_meta_template_by_type
 from scripts.medication_utils import create_medication_logs
 from services.openai_service import CallPlanContext, openai_service
@@ -287,7 +288,7 @@ def update_scheduled_call_status(self):
             session.status = status
             session_type = session.session_type
             # A declined call means the user actively rejected it: don't retry or escalate.
-            if status in ["no_answer", "failed"]: #call completed without the user answering
+            if status in ["no_answer", "failed"] and settings.CHECKIN_RETRIES_ENABLED: #call completed without the user answering
                 if session_type == CheckInType.check_up_call.value:
                     if session.attempts >= 3:
                         _escalate_missed_checkins(db, session.user_checkin.user_id)
@@ -448,7 +449,7 @@ def check_onboarding_call_status():
 
 
 @celery_app.task(name="initiate_brain_coach_session")
-def initiate_brain_coach_session(check_in_id: int):
+def initiate_brain_coach_session(check_in_id: int, force_call: bool = False):
     db = SessionLocal()
     try:
         user_checkin = (
@@ -471,6 +472,18 @@ def initiate_brain_coach_session(check_in_id: int):
             key=lambda s: s.scheduled_at,
             default=None
         )
+
+        # Users who do not prefer the phone get a WhatsApp message instead of a call.
+        if not force_call and checkin_channel(user) == "whatsapp":
+            if last_pending_session:
+                if not send_session_whatsapp(db, user, last_pending_session, CheckInType.brain_coach.value):
+                    last_pending_session.is_completed = True
+                    last_pending_session.completed_at = datetime.now(timezone.utc)
+                    last_pending_session.status = "failed"
+                    db.commit()
+            else:
+                logger.warning(f"No pending session found for brain coach check in {check_in_id}")
+            return
 
         brain_coach_agent_id = None
         agents = user.organization.agents
@@ -530,7 +543,7 @@ def initiate_brain_coach_session(check_in_id: int):
         db.close()
 
 @celery_app.task(name="initiate_check_up_call")
-def initiate_check_up_call(check_in_id: int):
+def initiate_check_up_call(check_in_id: int, force_call: bool = False):
     db = SessionLocal()
     try:
         user_checkin = (
@@ -564,6 +577,13 @@ def initiate_check_up_call(check_in_id: int):
         if not last_pending_session:
             logger.warning(f"No pending session found for check in {check_in_id}")
             return
+
+        # Users who do not prefer the phone get a WhatsApp message instead of a call.
+        # If that cannot be sent (e.g. no template yet), fall back to calling: a check-in must not be silently dropped.
+        if not force_call and checkin_channel(user) == "whatsapp":
+            if send_session_whatsapp(db, user, last_pending_session, CheckInType.check_up_call.value):
+                return
+            logger.warning(f"WhatsApp check-in failed for user {user.id}, calling instead.")
 
         check_up_agent_id = None
         agents = user.organization.agents
@@ -608,7 +628,11 @@ def initiate_check_up_call(check_in_id: int):
             # The call could not be started. Count it as an attempt so the retry cap
             # and the 3-miss escalation still apply instead of silently stalling.
             last_pending_session.attempts += 1
-            if last_pending_session.attempts >= 3:
+            if not settings.CHECKIN_RETRIES_ENABLED:
+                last_pending_session.is_completed = True
+                last_pending_session.completed_at = datetime.now(timezone.utc)
+                db.commit()
+            elif last_pending_session.attempts >= 3:
                 _escalate_missed_checkins(db, user.id)
                 last_pending_session.is_completed = True
                 last_pending_session.completed_at = datetime.now(timezone.utc)

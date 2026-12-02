@@ -26,5 +26,13 @@ class ElevenLabsSessions(Base):
     termination_reason = Column(String(100), nullable=True)
     summary = Column(Text, nullable=True)
     transcription = Column(JSON, nullable=True)
+    direction = Column(String(10), nullable=True, index=True)  # outbound | inbound, from metadata.phone_call.direction
+    # Flattened from analysis['sentiment_analysis'] so it can be queried without unpacking JSON
+    sentiment_label = Column(String(20), nullable=True, index=True)
+    sentiment_score = Column(Float, nullable=True)
+    frustration_score = Column(Float, nullable=True)
+    min_user_sentiment_score = Column(Float, nullable=True)
+    max_user_frustration_score = Column(Float, nullable=True)
+    sentiment_scored_turns = Column(Integer, nullable=True)
     created = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), onupdate=func.now())

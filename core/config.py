@@ -115,6 +115,13 @@ class Settings(BaseSettings):
     META_WEBHOOK_VERIFY_TOKEN: Optional[str] = Field(default=None, env="META_WEBHOOK_VERIFY_TOKEN")
     META_APP_SECRET: Optional[str] = Field(default=None, env="META_APP_SECRET")
     # True if the OTP template is a Meta "authentication" template (it has a copy-code button that needs the code too)
+    # Engagement funnels
+    ENGAGEMENT_ESCALATION_ENABLED: bool = Field(default=False, env="ENGAGEMENT_ESCALATION_ENABLED")  # funnel calls and caretaker steps
+    ENGAGEMENT_MIN_CALL_SECONDS: int = Field(default=20, env="ENGAGEMENT_MIN_CALL_SECONDS")  # an answered call counts as engaged above this
+    ENGAGEMENT_WAKING_START: int = Field(default=9, env="ENGAGEMENT_WAKING_START")  # local hours in which we contact users
+    ENGAGEMENT_WAKING_END: int = Field(default=20, env="ENGAGEMENT_WAKING_END")
+    # Retry unanswered check-up calls and escalate after 3 misses. Off for now.
+    CHECKIN_RETRIES_ENABLED: bool = Field(default=False, env="CHECKIN_RETRIES_ENABLED")
     META_WHATSAPP_OTP_HAS_COPY_BUTTON: bool = Field(default=False, env="META_WHATSAPP_OTP_HAS_COPY_BUTTON")
 
     # WhatsApp Configuration (Twilio)

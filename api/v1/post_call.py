@@ -16,6 +16,7 @@ from core.config import settings
 from services.mem0 import add_conversation
 from models import User
 from models.eleven_labs_sessions import ElevenLabsSessions
+from services.session_fields import extract_session_fields
 
 
 logger = logging.getLogger(__name__)
@@ -139,95 +140,102 @@ async def receive_message(request: Request, db: AsyncSession = Depends(get_db)):
         analysis = data.get("analysis", {})
         conversation_initiation_client_data = data.get("conversation_initiation_client_data", {})
         
-        add_to_mem0 = True
-        if agent_id in result:  #onboarding agent.
-            add_to_mem0 = False
-        
-        else:
-            user_id = conversation_initiation_client_data.get("dynamic_variables", {}).get("user_id")
-            phone_number = conversation_initiation_client_data.get("dynamic_variables", {}).get("phone_number")
-            call_duration = metadata.get("call_duration_secs")
-            cost = _parse_optional_float(metadata.get("cost"))
-            termination_reason = metadata.get("termination_reason")
-            summary = analysis.get("transcript_summary") or data.get("summary")
-            call_successful = analysis.get("call_successful")
-            dynamic_variables = conversation_initiation_client_data.get("dynamic_variables", {})
-            call_sid = metadata.get("call_sid") or metadata.get("callSid") or data.get("call_sid") or data.get("callSid")
+        # Onboarding calls are saved too, but not added to memory: the caller is not a user yet.
+        onboarding_agent_ids = result
+        add_to_mem0 = agent_id not in onboarding_agent_ids
+
+        user_id = conversation_initiation_client_data.get("dynamic_variables", {}).get("user_id")
+        phone_number = conversation_initiation_client_data.get("dynamic_variables", {}).get("phone_number")
+        call_duration = metadata.get("call_duration_secs")
+        cost = _parse_optional_float(metadata.get("cost"))
+        termination_reason = metadata.get("termination_reason")
+        summary = analysis.get("transcript_summary") or data.get("summary")
+        call_successful = analysis.get("call_successful")
+        dynamic_variables = conversation_initiation_client_data.get("dynamic_variables", {})
+        call_sid = metadata.get("call_sid") or metadata.get("callSid") or data.get("call_sid") or data.get("callSid")
             
-            if phone_number:
-                result = await db.execute(select(User.id).where(User.phone_number == phone_number))
-                user_id = result.scalar_one_or_none() or user_id
-            if user_id:
-                try:
-                    user_id = int(user_id)
-                except (TypeError, ValueError):
-                    logger.warning(f"Invalid user_id in ElevenLabs webhook: {user_id}")
-                    user_id = None
-
-            agent_type_result = await db.execute(
-                select(OrganizationAgents.agent_type).where(
-                    OrganizationAgents.agent_id == agent_id
-                )
-            )
-            agent_type = agent_type_result.scalars().first()
-
-            conversation = _normalize_elevenlabs_transcript(transcript)
-
-            if user_id and add_to_mem0:
-                try:
-                    add_conversation(
-                        user_id=user_id,
-                        conversation=conversation
-                    )
-                except Exception as e:
-                    logger.error(f"Mem0 add_conversation failed: {e}")
-        
+        if agent_id in onboarding_agent_ids:
+            # For onboarding calls, the 'user_id' variable is the OnboardingUser id, not a users.id.
+            # The OnboardingUser id stays in dynamic_variables. user_id is set only if the phone matches a real user.
+            user_id = None
+        if phone_number:
+            result = await db.execute(select(User.id).where(User.phone_number == phone_number))
+            user_id = result.scalar_one_or_none() or user_id
+        if user_id:
             try:
-                session_record = None
-                if conversation_id:
-                    existing = await db.execute(
-                        select(ElevenLabsSessions).where(
-                            ElevenLabsSessions.conversation_id == conversation_id
-                        )
-                    )
-                    session_record = existing.scalar_one_or_none()
+                user_id = int(user_id)
+            except (TypeError, ValueError):
+                logger.warning(f"Invalid user_id in ElevenLabs webhook: {user_id}")
+                user_id = None
 
-                if session_record is None:
-                    session_record = ElevenLabsSessions(conversation_id=conversation_id)
-                    db.add(session_record)
+        agent_type_result = await db.execute(
+            select(OrganizationAgents.agent_type).where(
+                OrganizationAgents.agent_id == agent_id
+            )
+        )
+        agent_type = agent_type_result.scalars().first()
+        if agent_id in onboarding_agent_ids:
+            agent_type = "onboarding_agent"
 
-                session_record.call_successful = (
-                    str(call_successful) if call_successful is not None else None
-                )
-                session_record.user_id = user_id
-                session_record.agent_id = agent_id
-                session_record.agent_type = agent_type
-                session_record.event_type = type
-                session_record.event_timestamp = _parse_event_timestamp(event_timestamp)
-                session_record.payload = payload
-                session_record.call_metadata = metadata
-                session_record.analysis = analysis
-                session_record.dynamic_variables = dynamic_variables
-                session_record.duration = call_duration
-                session_record.cost = cost
-                session_record.status = status
-                session_record.call_sid = call_sid
-                session_record.phone_number = phone_number
-                session_record.termination_reason = termination_reason
-                session_record.summary = summary
-                session_record.transcription = {
-                    "conversation": conversation
-                }
+        conversation = _normalize_elevenlabs_transcript(transcript)
 
-                await db.commit()
-                await db.refresh(session_record)
-                logger.info(
-                    f"Saved ElevenLabs session {session_record.id} for conversation_id={conversation_id}"
+        if user_id and add_to_mem0:
+            try:
+                add_conversation(
+                    user_id=user_id,
+                    conversation=conversation
                 )
             except Exception as e:
-                await db.rollback()
-                logger.error(f"DB insert failed: {e}")
-                return {"status": "error", "reason": "db_insert_failed"}
+                logger.error(f"Mem0 add_conversation failed: {e}")
+        
+        try:
+            session_record = None
+            if conversation_id:
+                existing = await db.execute(
+                    select(ElevenLabsSessions).where(
+                        ElevenLabsSessions.conversation_id == conversation_id
+                    )
+                )
+                session_record = existing.scalar_one_or_none()
+
+            if session_record is None:
+                session_record = ElevenLabsSessions(conversation_id=conversation_id)
+                db.add(session_record)
+
+            session_record.call_successful = (
+                str(call_successful) if call_successful is not None else None
+            )
+            session_record.user_id = user_id
+            session_record.agent_id = agent_id
+            session_record.agent_type = agent_type
+            session_record.event_type = type
+            session_record.event_timestamp = _parse_event_timestamp(event_timestamp)
+            session_record.payload = payload
+            session_record.call_metadata = metadata
+            session_record.analysis = analysis
+            for column, value in extract_session_fields(analysis, metadata, payload).items():
+                setattr(session_record, column, value)
+            session_record.dynamic_variables = dynamic_variables
+            session_record.duration = call_duration
+            session_record.cost = cost
+            session_record.status = status
+            session_record.call_sid = call_sid
+            session_record.phone_number = phone_number
+            session_record.termination_reason = termination_reason
+            session_record.summary = summary
+            session_record.transcription = {
+                "conversation": conversation
+            }
+
+            await db.commit()
+            await db.refresh(session_record)
+            logger.info(
+                f"Saved ElevenLabs session {session_record.id} for conversation_id={conversation_id}"
+            )
+        except Exception as e:
+            await db.rollback()
+            logger.error(f"DB insert failed: {e}")
+            return {"status": "error", "reason": "db_insert_failed"}
             
         return {"success": True}
                 
