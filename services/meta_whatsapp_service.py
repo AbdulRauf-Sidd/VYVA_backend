@@ -10,7 +10,7 @@ logger = get_logger(__name__)
 
 # Repo language names -> Meta template language codes
 META_LANGUAGE_MAP = {
-    "english": "en_US",
+    "english": "en",
     "spanish": "es",
     "german": "de",
     "french": "fr",
