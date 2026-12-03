@@ -187,6 +187,7 @@ def construct_user_dynamic_variables(user):
             'preferred_reports_channel': "",
             'health_conditions': "",
             'mobility_issues': "",
+            'recent_calls': "",
         }
     
     local_time = get_user_local_dt(user.timezone) if user and user.timezone else ""
@@ -202,6 +203,7 @@ def construct_user_dynamic_variables(user):
         'preferred_reports_channel': user.preferred_reports_channel if user else "",
         'health_conditions': user.health_conditions if user else "",
         'mobility_issues': user.mobility if user else "",
+        'recent_calls': "",  # filled for inbound calls only
     }
     return dynamic_variables
 

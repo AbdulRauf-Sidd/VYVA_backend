@@ -14,6 +14,7 @@ from sqlalchemy.exc import IntegrityError
 
 from core.database import get_sync_session
 from models.eleven_labs_sessions import ElevenLabsSessions
+from services.call_context import build_reason
 
 logger = logging.getLogger(__name__)
 
@@ -43,7 +44,7 @@ def _as_user_id(value) -> Optional[int]:
         return None
 
 
-def record_call(*, agent_id, agent_type, phone_number, user_id, payload, response, success):
+def record_call(*, agent_id, agent_type, phone_number, user_id, payload, response, success, first_message=None):
     """Create the row for an outbound call attempt, including one that could not be placed."""
     response = response or {}
     conversation_id = response.get("conversation_id") or None
@@ -61,6 +62,7 @@ def record_call(*, agent_id, agent_type, phone_number, user_id, payload, respons
                 phone_number=phone_number,
                 payload=payload,
                 direction="outbound",
+                reason=build_reason(agent_type, payload, first_message),
                 status="ringing" if placed else "failed",
             ))
             db.commit()

@@ -27,6 +27,7 @@ class ElevenLabsSessions(Base):
     summary = Column(Text, nullable=True)
     transcription = Column(JSON, nullable=True)
     direction = Column(String(10), nullable=True, index=True)  # outbound | inbound, from metadata.phone_call.direction
+    reason = Column(String(500), nullable=True)  # why we dialled, set at dial time (outbound only)
     # Flattened from analysis['sentiment_analysis'] so it can be queried without unpacking JSON
     sentiment_label = Column(String(20), nullable=True, index=True)
     sentiment_score = Column(Float, nullable=True)

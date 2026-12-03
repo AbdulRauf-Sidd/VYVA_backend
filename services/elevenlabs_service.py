@@ -383,11 +383,11 @@ def get_call_status_from_elevenlabs(conversation_id: str) -> dict:
 
 
 def save_outbound_call_log(agent_id: str, phone_number: str, params: dict, response: dict, success: bool,
-                           agent_type: str, user_id: Optional[int] = None):
+                           agent_type: str, user_id: Optional[int] = None, first_message: Optional[str] = None):
     """Log the raw request and create the call's record. Every outbound call goes through here."""
     record_call(
         agent_id=agent_id, agent_type=agent_type, phone_number=phone_number,
-        user_id=user_id, payload=params, response=response, success=success,
+        user_id=user_id, payload=params, response=response, success=success, first_message=first_message,
     )
     try:
         with get_sync_session() as db:
@@ -467,4 +467,4 @@ def call_agent(
         logger.error(f"Error calling agent {agent_id}: {str(e)}", exc_info=True)
         raise
     finally:
-        save_outbound_call_log(agent_id, phone_number, payload, data, success, agent_type=agent_type, user_id=user_id)
+        save_outbound_call_log(agent_id, phone_number, payload, data, success, agent_type=agent_type, user_id=user_id, first_message=first_message)
