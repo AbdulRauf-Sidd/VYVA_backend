@@ -3,7 +3,7 @@ from core.config import settings
 import requests
 from models.organization import AgentTypeEnum, OrganizationAgents
 from models.outbound_call_logs import OutboundCallLog
-from models.eleven_labs_sessions import ElevenLabsSessions
+from services.call_records import record_call, FINAL_STATUSES
 from services.helpers import construct_dynamic_variables_from_payload, construct_initial_agent_message_for_reminders, constuct_initial_agent_message_for_onboarding, construct_general_welcome_message
 from scripts.utils import LANGUAGE_MAP, get_user_organization
 from typing import Optional, Dict, Any
@@ -53,7 +53,7 @@ async def make_fall_detection_call(user):
     except Exception as e:
         logger.error(f"Elevenlabs fall detection call failed: {e}")
     finally:
-        save_outbound_call_log(agent_id, phone_number, user, data, success)
+        save_outbound_call_log(agent_id, phone_number, user, data, success, agent_type=AgentTypeEnum.fall_detector.value)
 
 
 def make_onboarding_call(payload: dict):
@@ -119,7 +119,7 @@ def make_onboarding_call(payload: dict):
             except Exception as json_error:
                 logger.error(f"Failed to parse Elevenlabs onboarding call error response: {json_error}")
     finally:
-        save_outbound_call_log(agent_id, phone_number, payload, data, success)
+        save_outbound_call_log(agent_id, phone_number, payload, data, success, agent_type=AgentTypeEnum.onboarding_agent.value)
 
 
 def make_medication_reminder_call(payload: dict):
@@ -182,7 +182,7 @@ def make_medication_reminder_call(payload: dict):
         logger.error(f"Elevenlabs medication reminder call failed: {e}")
         return None
     finally:
-        save_outbound_call_log(agent_id, phone_number, payload, data, success)
+        save_outbound_call_log(agent_id, phone_number, payload, data, success, agent_type=AgentTypeEnum.medication_reminder.value, user_id=payload.get("user_id"))
     
 
 def make_brain_coach_call(payload: dict):
@@ -228,7 +228,7 @@ def make_brain_coach_call(payload: dict):
         logger.error(f"Elevenlabs brain coach call failed: {e}")
         return None
     finally:
-        save_outbound_call_log(agent_id, phone_number, payload, data, success)
+        save_outbound_call_log(agent_id, phone_number, payload, data, success, agent_type=AgentTypeEnum.brain_coach.value, user_id=payload.get("user_id"))
     
 
 def make_check_up_call(payload: dict):
@@ -273,7 +273,7 @@ def make_check_up_call(payload: dict):
         logger.error(f"Elevenlabs check up call failed: {e}")
         return None
     finally:
-        save_outbound_call_log(agent_id, phone_number, payload, data, success)
+        save_outbound_call_log(agent_id, phone_number, payload, data, success, agent_type=AgentTypeEnum.check_in.value, user_id=payload.get("user_id"))
     
 def make_general_reminder_call(payload: dict):
     data = None
@@ -313,7 +313,7 @@ def make_general_reminder_call(payload: dict):
         logger.error(f"Elevenlabs general reminder call failed: {e}")
         return None
     finally:
-        save_outbound_call_log(agent_id, phone_number, payload, data, success)
+        save_outbound_call_log(agent_id, phone_number, payload, data, success, agent_type=AgentTypeEnum.general_reminder.value, user_id=payload.get("user_id"))
 
 
 # ElevenLabs phone_call.call_result -> our call status
@@ -357,6 +357,16 @@ def normalize_call_status(conversation: dict) -> dict:
     }
 
 
+def call_status_from_webhook(event_type: Optional[str], data: dict, current: Optional[str] = None) -> str:
+    """The call's outcome from a post-call webhook, never downgrading a final one already stored."""
+    if event_type == "call_initiation_failure":
+        return {"busy": "declined", "no-answer": "no_answer"}.get(data.get("failure_reason"), "failed")
+    result = normalize_call_status(data)
+    if current in FINAL_STATUSES and (result["status"] == "unknown" or not result["is_final"]):
+        return current
+    return result["status"]
+
+
 def get_call_status_from_elevenlabs(conversation_id: str) -> dict:
     """Fetch a call's outcome from ElevenLabs. Returns {} if it could not be fetched."""
     try:
@@ -372,7 +382,13 @@ def get_call_status_from_elevenlabs(conversation_id: str) -> dict:
         return {}
 
 
-def save_outbound_call_log(agent_id: str, phone_number: str, params: dict, response: dict, success: bool):
+def save_outbound_call_log(agent_id: str, phone_number: str, params: dict, response: dict, success: bool,
+                           agent_type: str, user_id: Optional[int] = None):
+    """Log the raw request and create the call's record. Every outbound call goes through here."""
+    record_call(
+        agent_id=agent_id, agent_type=agent_type, phone_number=phone_number,
+        user_id=user_id, payload=params, response=response, success=success,
+    )
     try:
         with get_sync_session() as db:
             db.add(OutboundCallLog(
@@ -393,6 +409,9 @@ def call_agent(
     payload: Optional[Dict[str, Any]] = None,
     first_message: Optional[str] = None,
     system_prompt: Optional[str] = None,
+    *,
+    agent_type: str,
+    user_id: Optional[int] = None,
 ) -> dict:
     data = None
     success = False
@@ -448,23 +467,4 @@ def call_agent(
         logger.error(f"Error calling agent {agent_id}: {str(e)}", exc_info=True)
         raise
     finally:
-        save_outbound_call_log(agent_id, phone_number, payload, data, success)
-
-
-def track_agent_call(user_id: int, agent_id: str, agent_type: str, payload: dict, response: Optional[dict]):
-    """Record a placed call in ElevenLabsSessions so update_call_status picks up its outcome."""
-    if not response or not response.get("conversation_id"):
-        return
-    try:
-        with get_sync_session() as db:
-            db.add(ElevenLabsSessions(
-                user_id=user_id,
-                agent_id=agent_id,
-                agent_type=agent_type,
-                payload=payload,
-                call_sid=response.get("conversation_id"),
-                status="ringing",
-            ))
-            db.commit()
-    except Exception as e:
-        logger.error(f"Failed to track call for user {user_id}: {e}")
+        save_outbound_call_log(agent_id, phone_number, payload, data, success, agent_type=agent_type, user_id=user_id)

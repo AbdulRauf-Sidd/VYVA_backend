@@ -6,7 +6,8 @@ from typing import Optional
 from core.database import get_async_session
 from pydantic import EmailStr
 from models.user import User, PreferredReportsChannelEnum
-from models.user_check_ins import CheckinLog, UserCheckin, CheckInType
+from models.user_check_ins import UserCheckin, CheckInType
+from services.checkin_log import latest_log_stmt, record_response
 import asyncio
 import enum
 import logging
@@ -14,7 +15,7 @@ from datetime import time
 from models.organization import OrganizationAgents, TwilioWhatsappTemplates, TemplateTypeEnum, AgentTypeEnum
 from models.emergency_numbers import EmergencyNumber, EmergencyNumberTypeEnum
 from services.whatsapp_service import whatsapp_service
-from services.elevenlabs_service import call_agent, track_agent_call
+from services.elevenlabs_service import call_agent
 from schemas.tools import EmergencyResponderRequest
 from .base import MCPBaseModel
 
@@ -300,37 +301,20 @@ class UpdateCallLogStatusInput(MCPBaseModel):
 )
 async def update_call_log_status(input: UpdateCallLogStatusInput) -> dict:
     async with get_async_session() as db:
-        stmt = select(CheckinLog).join(
-            UserCheckin, CheckinLog.checkin_id == UserCheckin.id
-        ).where(
+        stmt = select(UserCheckin).where(
             UserCheckin.user_id == input.user_id,
             UserCheckin.check_in_type == input.checkin_type.value
-        ).order_by(CheckinLog.date.desc()).limit(1)
-        result = await db.execute(stmt)
-        log = result.scalars().first()
-
-        if not log:
-            stmt = select(UserCheckin).where(
-                UserCheckin.user_id == input.user_id,
-                UserCheckin.check_in_type == input.checkin_type.value
-            )
-            result = await db.execute(stmt)
-            checkin = result.scalars().first()
-            db.add(
-                CheckinLog(
-                user_id=input.user_id,
-                checkin_id=checkin.id,
-                status=input.status.value,
-                ))
-            await db.commit()
+        )
+        checkin = (await db.execute(stmt)).scalars().first()
+        if not checkin:
             return {
-                "success": True,
+                "success": False,
+                "message": f"No {input.checkin_type.value} check-in is set up for this user."
             }
 
-        log.status = input.status
-
+        latest = (await db.execute(latest_log_stmt(checkin.id))).scalars().first()
+        record_response(db, latest, user_id=input.user_id, checkin_id=checkin.id, status=input.status.value)
         await db.commit()
-        await db.refresh(log)
 
         return {
             "success": True
@@ -517,9 +501,9 @@ async def emergency_responder(req: EmergencyResponderRequest):
                     continue
                 try:
                     # call_agent is blocking (requests), so keep it off the event loop
-                    response = await asyncio.to_thread(call_agent, agent_id=agent.agent_id, phone_number=phone, payload=payload)
                     await asyncio.to_thread(
-                        track_agent_call, user.id, agent.agent_id, AgentTypeEnum.emergency_responder.value, payload, response
+                        call_agent, agent_id=agent.agent_id, phone_number=phone, payload=payload,
+                        agent_type=AgentTypeEnum.emergency_responder.value, user_id=user.id,
                     )
                     placed.append(label)
                 except Exception as e:

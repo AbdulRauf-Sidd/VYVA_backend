@@ -9,7 +9,6 @@ from models.organization import AgentTypeEnum, Organization
 from models.user import User
 from models.user_check_ins import ScheduledSession
 from services.elevenlabs_service import make_general_reminder_call
-from tasks.utils import schedule_celery_task_for_scheduled_session_status_check
 
 logger = logging.getLogger(__name__)
 
@@ -75,7 +74,6 @@ def fire_general_reminder(scheduled_session_id: int):
                 if call_sid:
                     session.call_sid = call_sid
                     db.commit()
-                    schedule_celery_task_for_scheduled_session_status_check()
                 else:
                     logger.error(f"[fire_general_reminder] Call initiated but no conversation_id returned for session {scheduled_session_id}.")
                     db.commit()

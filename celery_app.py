@@ -24,6 +24,19 @@ celery_app.conf.update(
             "task": "schedule_calls_for_hour",
             "schedule": crontab(minute=0),  # runs every hour
         },
+        # Call outcomes: the call record, then the sessions and onboarding logs that point to it
+        "call-status-poller": {
+            "task": "update_call_status",
+            "schedule": crontab(minute="*/2"),
+        },
+        "scheduled-session-status-poller": {
+            "task": "update_scheduled_call_status",
+            "schedule": crontab(minute="*/2"),
+        },
+        "onboarding-call-status-poller": {
+            "task": "check_onboarding_call_status",
+            "schedule": crontab(minute="*/2"),
+        },
         "manual-calls-dispatcher": {
             "task": "dispatch_due_manual_calls",
             "schedule": crontab(),  # every minute

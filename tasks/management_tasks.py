@@ -3,7 +3,7 @@ import asyncio
 from core.database import SessionLocal, get_sync_session
 from celery_app import celery_app
 from models import user
-from services.elevenlabs_service import make_onboarding_call, make_medication_reminder_call, make_brain_coach_call, make_check_up_call, call_agent, get_call_status_from_elevenlabs, track_agent_call
+from services.elevenlabs_service import make_onboarding_call, make_medication_reminder_call, make_brain_coach_call, make_check_up_call, call_agent, get_call_status_from_elevenlabs
 from models.user import User
 from models.onboarding import OnboardingUser, OnboardingLogs
 from models.organization import Organization, OrganizationAgents, AgentTypeEnum, TwilioWhatsappTemplates, TemplateTypeEnum
@@ -17,10 +17,11 @@ from zoneinfo import ZoneInfo
 from models.medication import MedicationStatus
 from sqlalchemy import or_, select
 from models.eleven_labs_sessions import ElevenLabsSessions
+from services.call_records import PENDING_STATUSES
 from models.user_check_ins import ScheduledSession, CheckinLog, CheckinLogStatusEnum
 from scripts.medication_utils import schedule_medication_reminders_for_hour
 from models.user_check_ins import UserCheckin, CheckInType
-from tasks.utils import schedule_celery_task_for_call_status_check, schedule_check_in_calls_for_hour, schedule_celery_task_for_scheduled_session_status_check
+from tasks.utils import schedule_check_in_calls_for_hour
 
 from scripts.onboarding_utils import construct_onboarding_user_payload
 from scripts.utils import date_now_in_timezone, get_iso_language, convert_local_time_to_utc_time
@@ -60,7 +61,6 @@ def initiate_onboarding_call(payload: dict):
         db.add(onboarding_record)
         db.add(onboarding_log)
         db.commit()
-        schedule_celery_task_for_call_status_check(onboarding=True)
     except Exception as e:
         logger.error(f"Error initiating onboarding call: {e}")
     finally:
@@ -189,34 +189,21 @@ def initiate_medication_reminder_call(payload):
         db.close()
 
     response = make_medication_reminder_call(payload)
-    with SessionLocal() as db:
-        if response:
-            call_sid = response.get('conversation_id')
-            session_record = ElevenLabsSessions(
-                user_id=payload.get('user_id'),
-                agent_id=payload.get("agent_id"),
-                agent_type=AgentTypeEnum.medication_reminder.value,
-                payload=payload,
-                call_sid=call_sid,
-                status="ringing"
-            )
-            db.add(session_record)
-            db.commit()
-            schedule_celery_task_for_call_status_check()
-        else:
-            logger.error(f"Failed to initiate medication reminder call for payload: {payload}")
+    if not response:
+        logger.error(f"Failed to initiate medication reminder call for payload: {payload}")
 
 
 @celery_app.task(name="update_call_status", bind=True)
 def update_call_status(self):
     db: Session = SessionLocal()
     try:
-        excluded_statuses = ["answered", "declined", "no_answer", "failed"]
         query = (
             select(ElevenLabsSessions)
             .where(
                 ElevenLabsSessions.call_sid.isnot(None),
-                ElevenLabsSessions.status.notin_(excluded_statuses)
+                ElevenLabsSessions.status.in_(PENDING_STATUSES),
+                # give up on calls ElevenLabs never resolved
+                ElevenLabsSessions.created >= datetime.now(timezone.utc) - timedelta(days=2),
             )
         )
 
@@ -225,9 +212,9 @@ def update_call_status(self):
 
         for session in sessions:
             status = get_call_status_from_elevenlabs(session.call_sid)
-            status = status.get('status', None)
-            if not status:
-                continue  # could not fetch; keep the previous status and retry next run
+            if not status.get('is_final') and status.get('status') != "in_progress":
+                continue  # could not fetch, or no outcome yet: retry next run
+            status = status['status']
             # if status in excluded_statuses: #call completed
             #     if status in ["declined", "no_answer", "failed"]:
             #         # Mark medication as unconfirmed
@@ -403,9 +390,10 @@ def call_emergency_outbound_agent(user_id):
                 logger.warning(f"Skipping emergency call to {label} for user {user_id}: invalid number '{phone}'")
                 continue
             try:
-                response = call_agent(agent_id=agent_id, phone_number=phone, payload=payload)
-                track_agent_call(user.id, agent_id, AgentTypeEnum.emergency_responder.value, payload, response)
-                schedule_celery_task_for_call_status_check()
+                call_agent(
+                    agent_id=agent_id, phone_number=phone, payload=payload,
+                    agent_type=AgentTypeEnum.emergency_responder.value, user_id=user.id,
+                )
             except Exception as e:
                 logger.error(f"Emergency call to {label} failed for user {user_id}: {e}")
 
@@ -533,7 +521,6 @@ def initiate_brain_coach_session(check_in_id: int, force_call: bool = False):
                 )
                 db.add(call_log)
                 db.commit()
-                schedule_celery_task_for_scheduled_session_status_check()
             else:
                 logger.error(f"Brain coach call initiated but no conversation_id returned for check_in_id {check_in_id}")
                 db.commit()
@@ -623,7 +610,6 @@ def initiate_check_up_call(check_in_id: int, force_call: bool = False):
             call_sid = response.get('conversation_id')
             last_pending_session.call_sid = call_sid
             db.commit()
-            schedule_celery_task_for_scheduled_session_status_check()
         else:
             # The call could not be started. Count it as an attempt so the retry cap
             # and the 3-miss escalation still apply instead of silently stalling.

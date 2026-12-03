@@ -18,6 +18,7 @@ from models.manual_calls import ManualCall
 from models.organization import TemplateTypeEnum
 from models.user import User
 from models.user_check_ins import CheckInType, CheckinLog, CheckinLogStatusEnum, ScheduledSession, UserCheckin
+from services.checkin_log import latest_log_stmt, record_response
 from models.whatsapp_messages import WhatsappMessage
 from scripts.utils import get_zoneinfo_safe
 from services.meta_whatsapp_service import send_meta_template_by_type
@@ -269,11 +270,17 @@ def handle_button(payload: str, phone_digits: str) -> Optional[str]:
             if action == "call_now":
                 reply = text("call_soon", lang) if start_checkin_session(db, user, CheckInType.check_up_call.value) else None
             elif action == "im_fine":
-                log = db.execute(
-                    select(CheckinLog).where(CheckinLog.user_id == user.id).order_by(CheckinLog.date.desc()).limit(1)
+                checkin = db.execute(
+                    select(UserCheckin).where(
+                        UserCheckin.user_id == user.id, UserCheckin.check_in_type == CheckInType.check_up_call.value
+                    )
                 ).scalars().first()
-                if log and log.status == CheckinLogStatusEnum.unconfirmed.value:
-                    log.status = CheckinLogStatusEnum.reported_okay.value
+                if checkin:
+                    latest = db.execute(latest_log_stmt(checkin.id)).scalars().first()
+                    record_response(
+                        db, latest, user_id=user.id, checkin_id=checkin.id,
+                        status=CheckinLogStatusEnum.reported_okay.value, overwrite=False,
+                    )
                 reply = text("checkin_fine", lang)
 
         db.commit()

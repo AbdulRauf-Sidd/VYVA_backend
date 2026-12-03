@@ -13,8 +13,9 @@ from core.logging import get_logger
 from models.organization import TemplateTypeEnum
 from models.user import User
 from models.user_check_ins import (
-    CheckInType, CheckinLog, CheckinLogStatusEnum, ScheduledSession,
+    CheckInType, CheckinLogStatusEnum, ScheduledSession,
 )
+from services.checkin_log import latest_log_stmt, record_response
 from services import engagement as eng
 from services.meta_whatsapp_service import send_meta_template_by_type
 
@@ -71,18 +72,19 @@ def handle_button(payload: str, phone_digits: str) -> Optional[str]:
         lang = user.preferred_consultation_language
 
         if kind == "checkin":
-            log = db.execute(
-                select(CheckinLog).where(CheckinLog.user_id == user.id, CheckinLog.checkin_id == session.user_checkin_id)
-                .order_by(CheckinLog.date.desc()).limit(1)
-            ).scalars().first()
+            latest = db.execute(latest_log_stmt(session.user_checkin_id)).scalars().first()
+
+            def record(status):
+                record_response(
+                    db, latest, user_id=user.id, checkin_id=session.user_checkin_id, status=status.value, overwrite=False
+                )
+
             if action == "fine":
-                if log and log.status == CheckinLogStatusEnum.unconfirmed.value:
-                    log.status = CheckinLogStatusEnum.reported_okay.value
+                record(CheckinLogStatusEnum.reported_okay)
                 db.commit()
                 return eng.text("checkin_fine", lang)
             if action == "help":
-                if log and log.status == CheckinLogStatusEnum.unconfirmed.value:
-                    log.status = CheckinLogStatusEnum.reported_issue.value
+                record(CheckinLogStatusEnum.reported_issue)
                 db.commit()
                 sent = eng.alert_caretaker(
                     db, user, TemplateTypeEnum.engagement_caretaker_help.value,

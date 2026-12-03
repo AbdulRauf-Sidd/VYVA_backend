@@ -8,9 +8,8 @@ from core.logging import get_logger
 from models.manual_calls import ManualCall
 from models.user import User
 from models.organization import OrganizationAgents, AgentTypeEnum
-from services.elevenlabs_service import call_agent, track_agent_call
+from services.elevenlabs_service import call_agent
 from services.helpers import construct_user_dynamic_variables
-from tasks.utils import schedule_celery_task_for_call_status_check
 
 logger = get_logger(__name__)
 
@@ -56,11 +55,12 @@ def _place(db, call: ManualCall):
         payload=payload,
         first_message=call.override_first_message,
         system_prompt=call.override_prompt,
+        agent_type=AgentTypeEnum.main_agent.value,
+        user_id=user.id,
     )
     call.conversation_id = response.get("conversation_id")
     call.status = "placed"
     call.placed_at = datetime.now(timezone.utc)
-    track_agent_call(user.id, agent_id, AgentTypeEnum.main_agent.value, payload, response)
 
 
 @celery_app.task(name="dispatch_due_manual_calls")
@@ -79,19 +79,14 @@ def dispatch_due_manual_calls():
             call.status = "queued"  # claimed, so another worker won't pick it up
         db.commit()
 
-        placed_any = False
         for call in due:
             try:
                 _place(db, call)
-                placed_any = True
             except Exception as e:
                 logger.error(f"Manual call {call.id} failed: {e}")
                 call.status = "failed"
                 call.error = str(e)[:1000]
             db.commit()
-
-        if placed_any:
-            schedule_celery_task_for_call_status_check()
     except Exception as e:
         logger.error(f"dispatch_due_manual_calls error: {e}")
         db.rollback()

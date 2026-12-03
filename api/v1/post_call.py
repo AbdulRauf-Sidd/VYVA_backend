@@ -17,6 +17,8 @@ from services.mem0 import add_conversation
 from models import User
 from models.eleven_labs_sessions import ElevenLabsSessions
 from services.session_fields import extract_session_fields
+from services.call_records import find_call_stmt
+from services.elevenlabs_service import call_status_from_webhook
 
 
 logger = logging.getLogger(__name__)
@@ -134,12 +136,14 @@ async def receive_message(request: Request, db: AsyncSession = Depends(get_db)):
         ).scalars().all()
         
         agent_id = data.get("agent_id")
-        status = data.get("status")
         transcript = data.get("transcript") or []
-        metadata = data.get("metadata", {})
+        metadata = data.get("metadata") or {}
         analysis = data.get("analysis", {})
         conversation_initiation_client_data = data.get("conversation_initiation_client_data", {})
         
+        if type == "post_call_audio":
+            return {"success": True}  # audio only: nothing to store, and it must not blank the call's row
+
         # Onboarding calls are saved too, but not added to memory: the caller is not a user yet.
         onboarding_agent_ids = result
         add_to_mem0 = agent_id not in onboarding_agent_ids
@@ -191,23 +195,22 @@ async def receive_message(request: Request, db: AsyncSession = Depends(get_db)):
         try:
             session_record = None
             if conversation_id:
-                existing = await db.execute(
-                    select(ElevenLabsSessions).where(
-                        ElevenLabsSessions.conversation_id == conversation_id
-                    )
-                )
-                session_record = existing.scalar_one_or_none()
+                session_record = (await db.execute(find_call_stmt(conversation_id))).scalars().first()
 
             if session_record is None:
-                session_record = ElevenLabsSessions(conversation_id=conversation_id)
+                session_record = ElevenLabsSessions()
                 db.add(session_record)
 
+            session_record.conversation_id = conversation_id
+            session_record.call_sid = conversation_id or call_sid
             session_record.call_successful = (
                 str(call_successful) if call_successful is not None else None
             )
-            session_record.user_id = user_id
-            session_record.agent_id = agent_id
-            session_record.agent_type = agent_type
+            # Keep what was recorded at dial time when the webhook does not know it
+            session_record.user_id = user_id or session_record.user_id
+            session_record.agent_id = agent_id or session_record.agent_id
+            session_record.agent_type = session_record.agent_type or agent_type
+            session_record.phone_number = session_record.phone_number or phone_number
             session_record.event_type = type
             session_record.event_timestamp = _parse_event_timestamp(event_timestamp)
             session_record.payload = payload
@@ -218,10 +221,8 @@ async def receive_message(request: Request, db: AsyncSession = Depends(get_db)):
             session_record.dynamic_variables = dynamic_variables
             session_record.duration = call_duration
             session_record.cost = cost
-            session_record.status = status
-            session_record.call_sid = call_sid
-            session_record.phone_number = phone_number
-            session_record.termination_reason = termination_reason
+            session_record.status = call_status_from_webhook(type, data, session_record.status)
+            session_record.termination_reason = termination_reason or data.get("failure_reason")
             session_record.summary = summary
             session_record.transcription = {
                 "conversation": conversation

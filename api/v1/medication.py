@@ -1123,7 +1123,7 @@ async def update_checkin_log_status(
 
         result = await db.execute(
             select(UserCheckin)
-            .where(UserCheckin.id == log_id, CheckinLog.user_id == user.id)
+            .where(UserCheckin.id == log_id, UserCheckin.user_id == user.id)
         )
         checkin = result.scalars().first()
 

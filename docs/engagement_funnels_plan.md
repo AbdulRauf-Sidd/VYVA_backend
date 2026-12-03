@@ -22,8 +22,7 @@ Original plan follows. Goal: re-engage users who go quiet, using WhatsApp nudges
 ## Data we have
 | Need | Source |
 |---|---|
-| Finished conversations (duration, summary, direction, sentiment) | `eleven_labs_sessions`, webhook rows (`conversation_id` set). Onboarding calls are saved too, with `user_id` NULL unless the phone matches a user |
-| Call status while ringing | `eleven_labs_sessions`, tracker rows (`call_sid` = ElevenLabs conversation id) |
+| Calls: outcome, duration, summary, direction, sentiment | `eleven_labs_sessions`, one row per call. Onboarding calls are saved too, with `user_id` NULL unless the phone matches a user |
 | WhatsApp in/out and delivery status | `whatsapp_messages` |
 | Check-up calls | `user_checkins`, `checkin_log_status`, `scheduled_sessions` |
 | Brain coach activity | `brain_coach_responses` |
@@ -102,7 +101,7 @@ Each flow needs new `TemplateTypeEnum` values, rows in `twilio_whatsapp_template
 
 ## Check before building
 1. `SELECT status, count(*) FROM medication_logs GROUP BY 1;`: what an unanswered reminder is stored as (flow 3 depends on it), and which column holds the scheduled time.
-2. Are outbound calls duplicated in `eleven_labs_sessions` (tracker row + webhook row)? The engagement query uses webhook rows only, so it is safe either way.
+2. `eleven_labs_sessions` is one row per call. Run `python -m scripts.merge_call_rows` once to merge older duplicate rows.
 3. `SELECT agent_type, direction, count(*), count(user_id) FROM eleven_labs_sessions GROUP BY 1, 2;`: confirm onboarding rows and inbound calls appear.
 4. Is `users.phone_number` consistently `+digits`? The WhatsApp reply match and the engagement query depend on it.
 5. Which users get the brain coach flow (assumed: those with an active brain coach check-in).
