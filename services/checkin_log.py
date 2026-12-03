@@ -1,27 +1,24 @@
-"""One rule for recording a user's answer to a check-in, shared by every reply channel."""
-
 from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import select
+from sqlalchemy.orm import Session
 
 from models.user_check_ins import CheckinLog, CheckinLogStatusEnum
 
-# An answer belongs to the latest log only if that log is this recent; otherwise it gets its own row.
-RESPONSE_WINDOW = timedelta(hours=12)
 
-
-def latest_log_stmt(checkin_id: int):
-    return select(CheckinLog).where(CheckinLog.checkin_id == checkin_id).order_by(CheckinLog.date.desc()).limit(1)
-
-
-def record_response(db, latest: CheckinLog | None, *, user_id: int, checkin_id: int, status: str, overwrite: bool = True):
+def record_checkin_response(db: Session, user_id: int, checkin_id: int, status: str, overwrite: bool = True):
     """
-    Apply an answer given the check-in's latest log (from latest_log_stmt). Works with sync and
-    async sessions; the caller commits. With overwrite=False a recent answer is left as it is.
+    Record a user's answer to a check-in. The latest log is updated if it is less than 12 hours old,
+    otherwise a new one is added. With overwrite=False an already answered log is left as it is.
+    The caller commits. From an async session: await db.run_sync(record_checkin_response, ...)
     """
+    log = db.execute(
+        select(CheckinLog).where(CheckinLog.checkin_id == checkin_id).order_by(CheckinLog.date.desc()).limit(1)
+    ).scalars().first()
     now = datetime.now(timezone.utc)
-    if latest and latest.date and now - latest.date < RESPONSE_WINDOW:
-        if overwrite or latest.status == CheckinLogStatusEnum.unconfirmed.value:
-            latest.status = status
-        return
-    db.add(CheckinLog(user_id=user_id, checkin_id=checkin_id, status=status, date=now))
+
+    if log and log.date and now - log.date < timedelta(hours=12):
+        if overwrite or log.status == CheckinLogStatusEnum.unconfirmed.value:
+            log.status = status
+    else:
+        db.add(CheckinLog(user_id=user_id, checkin_id=checkin_id, status=status, date=now))

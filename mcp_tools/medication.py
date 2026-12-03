@@ -8,20 +8,9 @@ from core.database import get_async_session
 from datetime import datetime, timezone, date, timedelta
 from scripts.utils import get_zoneinfo_safe, convert_utc_time_to_local_time, convert_local_time_to_utc_time
 from tasks.medication_tasks import notify_caregiver_on_missed_medication_task
-from typing import Annotated, Optional, List
-from pydantic import BeforeValidator
+from typing import Optional, List
 from scripts.medication_utils import construct_days_array_from_string, medication_days_mapping_int_to_string
 from .base import MCPBaseModel
-
-def _blank_to_none(value):
-    """Agents often send "" or "null" when there is no value."""
-    if isinstance(value, str) and value.strip().lower() in ("", "null", "none"):
-        return None
-    return value
-
-
-OptionalDate = Annotated[Optional[date], BeforeValidator(_blank_to_none)]
-
 
 @mcp.tool(
     name="retrieve_user_medications",
@@ -98,7 +87,9 @@ class MedicationSlot(MCPBaseModel):
         "end_date is optional, in YYYY-MM-DD format. Omit it if there is no end date."
     )
 )
-async def add_user_medication(user_id: int, name: str, dosage: str, purpose: str, medication_slot: list[MedicationSlot], end_date: OptionalDate = None):
+async def add_user_medication(user_id: int, name: str, dosage: str, purpose: str, medication_slot: list[MedicationSlot], end_date: str | None = None):
+    # agents often send "" or "null" when there is no end date
+    end_date = date.fromisoformat(end_date) if end_date not in (None, "", "null", "None") else None
 
     async with get_async_session() as db:
         stmt = (
@@ -166,8 +157,9 @@ async def update_user_medication(
     dosage: str | None = None,
     purpose: str | None = None,
     medication_slot: list[MedicationSlot] | None = None,
-    end_date: OptionalDate = None
+    end_date: str | None = None
 ):
+    end_date = date.fromisoformat(end_date) if end_date not in (None, "", "null", "None") else None
 
     async with get_async_session() as db:
 

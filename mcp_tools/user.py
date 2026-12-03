@@ -7,7 +7,7 @@ from core.database import get_async_session
 from pydantic import EmailStr
 from models.user import User, PreferredReportsChannelEnum
 from models.user_check_ins import UserCheckin, CheckInType
-from services.checkin_log import latest_log_stmt, record_response
+from services.checkin_log import record_checkin_response
 import asyncio
 import enum
 import logging
@@ -312,8 +312,7 @@ async def update_call_log_status(input: UpdateCallLogStatusInput) -> dict:
                 "message": f"No {input.checkin_type.value} check-in is set up for this user."
             }
 
-        latest = (await db.execute(latest_log_stmt(checkin.id))).scalars().first()
-        record_response(db, latest, user_id=input.user_id, checkin_id=checkin.id, status=input.status.value)
+        await db.run_sync(record_checkin_response, input.user_id, checkin.id, input.status.value)
         await db.commit()
 
         return {

@@ -133,8 +133,6 @@ def test_send_session_brain_coach_report(user_id: int):
                     "theme": translation.theme,
                     "score": response.score,
                     "max_score": question.max_score,
-                    "tier": question.tier,
-                    "session": question.session,
                 })
 
         whatsapp_content = construct_whatsapp_brain_coach_message(

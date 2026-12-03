@@ -23,18 +23,11 @@ PERIODS = {"7": "Last 7 days", "30": "Last 30 days", "90": "Last 90 days", "all"
 NONE_LABEL = "(none)"
 
 
-def _int_param(request: Request, name: str, default=None):
-    try:
-        return int(request.query_params.get(name, ""))
-    except ValueError:
-        return default
-
-
-def _percent(score, max_score):
+def percent(score, max_score):
     return round(100 * (score or 0) / max_score) if max_score else None
 
 
-async def _pool_sizes(db):
+async def get_pool_sizes(db):
     """{(language, category): number of questions}, i.e. what a session can draw from."""
     rows = await db.execute(
         select(Translation.language, Question.category, func.count(distinct(Question.id)))
@@ -57,18 +50,15 @@ class BrainCoachQuestionBankView(BaseView):
         filters = {k: params.get(k, "").strip() for k in ("language", "category", "type", "difficulty", "q")}
 
         async with AsyncSessionLocal() as db:
-            pools = await _pool_sizes(db)
+            pools = await get_pool_sizes(db)
             languages = sorted((await db.execute(select(distinct(Translation.language)))).scalars().all())
             if filters["language"] not in languages:
                 filters["language"] = "en" if "en" in languages else (languages[0] if languages else "")
 
-            async def options(column):
-                values = (await db.execute(select(distinct(column)))).scalars().all()
-                return sorted(v for v in values if v)
-
-            categories = await options(Question.category)
-            types = await options(Translation.question_type)
-            difficulties = await options(Question.difficulty)
+            categories, types, difficulties = [
+                sorted(v for v in (await db.execute(select(distinct(column)))).scalars() if v)
+                for column in (Question.category, Translation.question_type, Question.difficulty)
+            ]
 
             conditions = [Translation.language == filters["language"]]
             if filters["category"]:
@@ -83,20 +73,21 @@ class BrainCoachQuestionBankView(BaseView):
                     for column in (Translation.question_text, Translation.expected_answer, Translation.theme, Question.code)
                 )))
 
-            def base(*columns):
-                return select(*columns).select_from(Question).join(Translation, Translation.question_id == Question.id)
-
-            total = (await db.execute(base(func.count()).where(*conditions))).scalar_one()
+            total = (await db.execute(
+                select(func.count()).select_from(Question).join(Translation).where(*conditions)
+            )).scalar_one()
             pages = max(1, -(-total // PAGE_SIZE))
-            page = min(max(_int_param(request, "page", 1), 1), pages)
+            page = params.get("page", "")
+            page = min(max(int(page), 1), pages) if page.isdigit() else 1
             rows = (await db.execute(
-                base(Question, Translation).where(*conditions)
+                select(Question, Translation).join(Translation).where(*conditions)
                 .order_by(Question.category, Question.id)
                 .offset((page - 1) * PAGE_SIZE).limit(PAGE_SIZE)
             )).all()
 
             breakdown = (await db.execute(
-                base(Question.category, Translation.question_type, func.count())
+                select(Question.category, Translation.question_type, func.count())
+                .join(Translation)
                 .where(Translation.language == filters["language"])
                 .group_by(Question.category, Translation.question_type)
                 .order_by(Question.category, Translation.question_type)
@@ -125,49 +116,51 @@ class BrainCoachStatsView(BaseView):
         period = request.query_params.get("period", "30")
         if period not in PERIODS:
             period = "30"
-        org_id = _int_param(request, "organization_id")
-        threshold = max(_int_param(request, "threshold", LOW_REMAINING_THRESHOLD), 1)
+        org_id = request.query_params.get("organization_id", "")
+        org_id = int(org_id) if org_id.isdigit() else None
+        threshold = request.query_params.get("threshold", "")
+        threshold = max(int(threshold), 1) if threshold.isdigit() else LOW_REMAINING_THRESHOLD
 
         org_filter = [User.organization_id == org_id] if org_id else []
         period_filter = list(org_filter)
         if period != "all":
             period_filter.append(Response.created >= datetime.now(timezone.utc) - timedelta(days=int(period)))
 
-        def responses(*columns):
-            return (
-                select(*columns).select_from(Response)
-                .join(User, User.id == Response.user_id)
-                .join(Question, Question.id == Response.question_id)
-            )
-
         answers = func.count(Response.id)
         sessions = func.count(distinct(Response.session_id))
         score = func.sum(Response.score)
         max_score = func.sum(func.coalesce(Question.max_score, 1))
+
+        # every response query needs the user (organization filter) and the question (category, max score)
+        responses = (
+            select().select_from(Response)
+            .join(User, User.id == Response.user_id)
+            .join(Question, Question.id == Response.question_id)
+        )
 
         async with AsyncSessionLocal() as db:
             orgs = (await db.execute(select(Organization).order_by(Organization.name))).scalars().all()
 
             # Activity and performance, limited to the selected period
             activity = (await db.execute(
-                responses(Response.user_id, answers, sessions, score, max_score, func.max(Response.created))
+                responses.add_columns(Response.user_id, answers, sessions, score, max_score, func.max(Response.created))
                 .where(*period_filter).group_by(Response.user_id)
             )).all()
             by_category = (await db.execute(
-                responses(Question.category, answers, sessions, func.count(distinct(Response.user_id)), score, max_score)
+                responses.add_columns(Question.category, answers, sessions, func.count(distinct(Response.user_id)), score, max_score)
                 .where(*period_filter).group_by(Question.category).order_by(Question.category)
             )).all()
 
             # Remaining questions are always all-time: an answered question is never served again
-            pools = await _pool_sizes(db)
+            pools = await get_pool_sizes(db)
             answered = (await db.execute(
-                responses(Response.user_id, Question.category, Translation.language, func.count(distinct(Question.id)))
+                responses.add_columns(Response.user_id, Question.category, Translation.language, func.count(distinct(Question.id)))
                 .join(Translation, Translation.question_id == Question.id)
                 .where(Question.category.isnot(None), *org_filter)
                 .group_by(Response.user_id, Question.category, Translation.language)
             )).all()
             played = (await db.execute(
-                responses(Response.user_id, Question.category)
+                responses.add_columns(Response.user_id, Question.category)
                 .where(Question.category.isnot(None), *org_filter).distinct()
             )).all()
             user_ids = {user_id for user_id, _ in played} | {row[0] for row in activity}
@@ -204,7 +197,7 @@ class BrainCoachStatsView(BaseView):
 
         stats = {
             uid: {
-                "answers": n, "sessions": s, "score": _percent(got, possible), "last": last,
+                "answers": n, "sessions": s, "score": percent(got, possible), "last": last,
             }
             for uid, n, s, got, possible, last in activity
         }
@@ -227,10 +220,10 @@ class BrainCoachStatsView(BaseView):
             "users": len(activity),
             "answers": sum(row[1] for row in activity),
             "sessions": sum(row[2] for row in activity),
-            "score": _percent(sum(row[3] or 0 for row in activity), sum(row[4] or 0 for row in activity)),
+            "score": percent(sum(row[3] or 0 for row in activity), sum(row[4] or 0 for row in activity)),
         }
         categories = [
-            {"category": category or NONE_LABEL, "answers": n, "sessions": s, "users": u, "score": _percent(got, possible)}
+            {"category": category or NONE_LABEL, "answers": n, "sessions": s, "users": u, "score": percent(got, possible)}
             for category, n, s, u, got, possible in by_category
         ]
 

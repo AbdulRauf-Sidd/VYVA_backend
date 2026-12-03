@@ -18,7 +18,7 @@ from models.manual_calls import ManualCall
 from models.organization import TemplateTypeEnum
 from models.user import User
 from models.user_check_ins import CheckInType, CheckinLog, CheckinLogStatusEnum, ScheduledSession, UserCheckin
-from services.checkin_log import latest_log_stmt, record_response
+from services.checkin_log import record_checkin_response
 from models.whatsapp_messages import WhatsappMessage
 from scripts.utils import get_zoneinfo_safe
 from services.meta_whatsapp_service import send_meta_template_by_type
@@ -276,10 +276,8 @@ def handle_button(payload: str, phone_digits: str) -> Optional[str]:
                     )
                 ).scalars().first()
                 if checkin:
-                    latest = db.execute(latest_log_stmt(checkin.id)).scalars().first()
-                    record_response(
-                        db, latest, user_id=user.id, checkin_id=checkin.id,
-                        status=CheckinLogStatusEnum.reported_okay.value, overwrite=False,
+                    record_checkin_response(
+                        db, user.id, checkin.id, CheckinLogStatusEnum.reported_okay.value, overwrite=False
                     )
                 reply = text("checkin_fine", lang)
 

@@ -12,7 +12,8 @@ from sqlalchemy import false
 from services.helpers import construct_whatsapp_brain_coach_message, generate_random_string
 from services.whatsapp_service import whatsapp_service
 from services.email_service import email_service
-from scripts.utils import LANGUAGE_MAP, get_iso_language
+from services.meta_whatsapp_service import async_send_meta_template_by_type
+from scripts.utils import LANGUAGE_MAP, get_iso_language, get_zoneinfo_safe
 import logging
 from typing import Dict, List, Optional
 from .base import MCPBaseModel
@@ -377,7 +378,7 @@ async def send_brain_coach_report(
     async with get_async_session() as db:
         
         result = await db.execute(
-            select(User).where(User.id == input.user_id)
+            select(User).where(User.id == input.user_id).options(selectinload(User.caretaker))
         )
         user = result.scalar_one_or_none()
 
@@ -393,11 +394,31 @@ async def send_brain_coach_report(
                 BrainCoachResponses.user_id == user.id,
                 BrainCoachResponses.session_id == input.session_id
             )
+            .options(selectinload(BrainCoachResponses.question))
             .order_by(BrainCoachResponses.created.desc())
         )
 
         result = await db.execute(query)
         responses = result.scalars().all()
+
+        # Caretaker gets the score first: the user's report below has several early returns
+        caretaker = user.caretaker
+        if responses and caretaker and caretaker.phone_number and caretaker.is_active is not False:
+            score = sum(response.score for response in responses)
+            max_score = sum(response.question.max_score or 1 for response in responses)
+            session_date = responses[0].created.astimezone(get_zoneinfo_safe(user.timezone)).strftime("%d/%m/%Y")
+            try:
+                await async_send_meta_template_by_type(
+                    db,
+                    template_type=TemplateTypeEnum.brain_coach_caretaker.value,
+                    to_phone=caretaker.phone_number,
+                    language=caretaker.language,
+                    organization_id=user.organization_id,
+                    payload={1: user.full_name, 2: session_date, 3: f"{score}/{max_score}"},
+                )
+            except Exception as e:
+                logger.error(f"Brain coach caretaker report for user {user.id} failed: {e}")
+
         report_content = []
         question_ids = []
         for response in responses:

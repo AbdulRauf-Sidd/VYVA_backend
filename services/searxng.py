@@ -36,10 +36,6 @@ _LOCALE_BY_COUNTRY = {name: locale for names, locale in _COUNTRY_LOCALES.items()
 _cache: dict[tuple[str, str], tuple[list, float]] = {}
 
 
-def locale_for_country(country: str | None) -> str:
-    """SearXNG language code for a country, or "all" (no bias) if unknown."""
-    return _LOCALE_BY_COUNTRY.get((country or "").strip().lower(), "all")
-
 async def searxng_search(query: str, num_results: int = 5, language: str = "all"):
     cache_key = (query, language)
     if cache_key in _cache:
@@ -100,7 +96,9 @@ async def web_search(query: str, num_results: int = 5, country: str | None = Non
     Performs a web search using SearXNG and returns formatted results.
     """
     num_results = max(1, min(num_results, MAX_RESULTS))
-    raw_results = await searxng_search(query, num_results, locale_for_country(country))
+    # "all" means no regional bias, used when the country is empty or unknown
+    language = _LOCALE_BY_COUNTRY.get((country or "").strip().lower(), "all")
+    raw_results = await searxng_search(query, num_results, language)
     return format_search_results(raw_results)
 
 

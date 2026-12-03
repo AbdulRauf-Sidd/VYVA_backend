@@ -104,8 +104,6 @@ def build_weekly_brain_coach_report(db, user: User, local_dt: datetime):
                 "theme": translation.theme,
                 "score": response.score,
                 "max_score": question.max_score,
-                "tier": question.tier,
-                "session": question.session,
             })
 
             category = question.category or "games"

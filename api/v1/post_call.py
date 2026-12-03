@@ -222,7 +222,9 @@ async def receive_message(request: Request, db: AsyncSession = Depends(get_db)):
             session_record.duration = call_duration
             session_record.cost = cost
             session_record.status = call_status_from_webhook(type, data, session_record.status)
-            session_record.termination_reason = termination_reason or data.get("failure_reason")
+            # the column is 100 characters; ElevenLabs error messages can be longer (full text stays in metadata)
+            reason_text = termination_reason or data.get("failure_reason")
+            session_record.termination_reason = str(reason_text)[:100] if reason_text else None
             session_record.summary = summary
             session_record.transcription = {
                 "conversation": conversation
