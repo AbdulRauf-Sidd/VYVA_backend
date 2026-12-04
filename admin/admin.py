@@ -35,6 +35,8 @@ def setup_admin(app):
     )
 
     class UserAdmin(ModelView, model=User):
+        # History lists stay out of the form: each linked row is a submitted field, and the limit is 1000
+        form_excluded_columns = [User.checkin_logs, User.medication_logs, User.symptom_checker_responses, User.brain_responses]
         column_list = [User.id, User.first_name, User.last_name, User.phone_number, User.email, User.is_active, User.engagement_outreach]
         column_searchable_list = [User.first_name, User.last_name, User.phone_number, User.email]
 
@@ -52,6 +54,7 @@ def setup_admin(app):
         ]
 
     class MedicationAdmin(ModelView, model=Medication):
+        form_excluded_columns = [Medication.logs]
         column_list = [
             Medication.id,
             Medication.user_id,
@@ -66,6 +69,7 @@ def setup_admin(app):
         column_searchable_list = [Medication.name, Medication.purpose]
 
     class MedicationTimeAdmin(ModelView, model=MedicationTime):
+        form_excluded_columns = [MedicationTime.logs]
         column_list = [
             MedicationTime.id,
             MedicationTime.medication_id,
@@ -76,6 +80,7 @@ def setup_admin(app):
         column_searchable_list = [MedicationTime.notes]
 
     class OrganizationAdmin(ModelView, model=Organization):
+        form_excluded_columns = [Organization.users, Organization.onboarding_users]
         column_list = "__all__"
         column_searchable_list = [Organization.name, Organization.country, Organization.sub_domain]
 
@@ -142,6 +147,7 @@ def setup_admin(app):
         column_searchable_list = [MedicationLog.status, MedicationLog.notes]
 
     class UserCheckinAdmin(ModelView, model=UserCheckin):
+        form_excluded_columns = [UserCheckin.scheduled_sessions, UserCheckin.checkin_logs]
         column_list = [
             UserCheckin.id,
             UserCheckin.user_id,
