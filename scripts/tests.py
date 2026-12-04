@@ -424,9 +424,6 @@ def test_checkin_escalation(user_id: int = 1, emergency_to: str = None, attempts
 
     source = "your override" if emergency_to else "the ORGANIZATION'S REAL emergency number"
     print(f"Check-in calls go to {user_phone} (up to {attempts}).\nIf unanswered, {number} is called ({source}).")
-    if input("Type 'yes' to place real calls: ").strip().lower() != "yes":
-        print("Cancelled")
-        return
 
     for attempt in range(1, attempts + 1):
         response = make_check_up_call(check_in_payload)
