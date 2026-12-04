@@ -345,3 +345,117 @@ def test_engagement_flows(user_ids=None):
 
     actions = run_flows(dry_run=True, user_ids=user_ids)
     print("\n".join(actions) if actions else "Nothing would fire.")
+
+
+def test_checkin_escalation(user_id: int = 1, emergency_to: str = None, attempts: int = 3, gap_seconds: int = 120):
+    """
+    PLACES REAL CALLS. Calls the user with the check-up agent; if unanswered after `attempts`
+    tries, calls the organization's "check-in misses" emergency number with the emergency agent.
+    Pass emergency_to (your own phone) to dial that instead of the organization's number.
+
+    Runs in the foreground and needs no Celery. It creates no scheduled session, so the automatic
+    retries and escalation do not also fire. Ignores the user's channel and emergency settings.
+    The caretaker is not contacted.
+
+    python -c "from scripts.tests import test_checkin_escalation; test_checkin_escalation(1, emergency_to='+...')"
+    """
+    import time
+    from sqlalchemy.orm import selectinload
+    from models.organization import Organization, AgentTypeEnum
+    from models.emergency_numbers import EmergencyNumber, EmergencyNumberTypeEnum
+    from scripts.utils import generate_check_up_conversation_plan, get_iso_language
+    from services.elevenlabs_service import call_agent, get_call_status_from_elevenlabs, make_check_up_call
+    from services.helpers import construct_user_dynamic_variables, construct_user_not_picked_up_message
+
+    with get_sync_session() as db:
+        user = (
+            db.query(User)
+            .options(selectinload(User.organization).selectinload(Organization.agents))
+            .filter(User.id == user_id)
+            .first()
+        )
+        if not user or not user.organization:
+            print(f"User {user_id} not found or has no organization")
+            return
+
+        agents = {a.agent_type: a.agent_id for a in user.organization.agents if a.is_active}
+        check_in_agent = agents.get(AgentTypeEnum.check_in.value)
+        emergency_agent = agents.get(AgentTypeEnum.emergency_responder.value)
+        number = emergency_to
+        if not number:
+            record = db.query(EmergencyNumber).filter(
+                EmergencyNumber.organization_id == user.organization.id,
+                EmergencyNumber.type == EmergencyNumberTypeEnum.check_in_misses,
+            ).first()
+            number = record.phone_number if record else None
+
+        if not check_in_agent or not emergency_agent:
+            print(f"Missing active agent: check_in={check_in_agent} emergency_responder={emergency_agent}")
+            return
+        if not number or number.strip() in ("0", "+0"):
+            print(f"No usable emergency number: {number!r}")
+            return
+
+        base = {
+            "user_id": user.id,
+            "first_name": user.first_name,
+            "last_name": user.last_name,
+            "phone_number": user.phone_number,
+            "language": user.preferred_consultation_language or "spanish",
+            "address": user.full_address,
+            "phone_number_id": user.organization.phone_number_id,
+        }
+        check_in_payload = {**construct_user_dynamic_variables(user), **base, "agent_id": check_in_agent}
+        try:
+            plan = generate_check_up_conversation_plan(user)
+            if plan:
+                check_in_payload["conversation_plan"] = plan
+        except Exception as e:
+            print(f"Conversation plan failed, continuing without: {e}")
+        emergency_payload = {
+            "full_name": user.full_name,
+            "address": user.full_address,
+            "phone_number": user.phone_number,
+            "emergency": construct_user_not_picked_up_message(get_iso_language(user.preferred_consultation_language)),
+            "language": base["language"],
+            "phone_number_id": user.organization.phone_number_id,
+        }
+        user_phone = user.phone_number
+
+    source = "your override" if emergency_to else "the ORGANIZATION'S REAL emergency number"
+    print(f"Check-in calls go to {user_phone} (up to {attempts}).\nIf unanswered, {number} is called ({source}).")
+    if input("Type 'yes' to place real calls: ").strip().lower() != "yes":
+        print("Cancelled")
+        return
+
+    for attempt in range(1, attempts + 1):
+        response = make_check_up_call(check_in_payload)
+        conversation_id = (response or {}).get("conversation_id")
+        status = "failed"
+        if conversation_id:
+            print(f"Attempt {attempt}: dialled ({conversation_id}), waiting for the outcome...")
+            deadline = time.time() + 900
+            while True:
+                time.sleep(15)
+                result = get_call_status_from_elevenlabs(conversation_id)
+                if result.get("is_final"):
+                    status = result["status"]
+                    break
+                if time.time() > deadline:
+                    print("No outcome after 15 minutes. Stopping without calling the emergency number.")
+                    return
+        print(f"Attempt {attempt}: {status}")
+
+        # Same rule as the real flow: only no_answer and failed count as a miss
+        if status not in ("no_answer", "failed"):
+            print("Not a miss, no emergency call.")
+            return
+        if attempt < attempts:
+            print(f"Retrying in {gap_seconds} seconds...")
+            time.sleep(gap_seconds)
+
+    response = call_agent(
+        agent_id=emergency_agent, phone_number=number, payload=emergency_payload,
+        agent_type=AgentTypeEnum.emergency_responder.value, user_id=user_id,
+    )
+    print(f"Emergency call placed: {response}")

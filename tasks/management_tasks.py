@@ -282,7 +282,7 @@ def update_scheduled_call_status(self):
                         session.is_completed = True
                         session.completed_at = datetime.now(timezone.utc)
                     else:
-                        initiate_check_up_call.apply_async(args=[session.user_checkin_id], countdown=60) #reschedule call after 1 minute
+                        initiate_check_up_call.apply_async(args=[session.user_checkin_id], countdown=120) #reschedule call after 2 minutes
                 else:
                     session.is_completed = True
                     session.completed_at = datetime.now(timezone.utc)
@@ -625,7 +625,7 @@ def initiate_check_up_call(check_in_id: int, force_call: bool = False):
                 db.commit()
             else:
                 db.commit()
-                initiate_check_up_call.apply_async(args=[check_in_id], countdown=60)
+                initiate_check_up_call.apply_async(args=[check_in_id], countdown=120)
 
     except Exception as e:
         logger.error(f"Error initiating check-up call for check ID {check_in_id}: {e}")
