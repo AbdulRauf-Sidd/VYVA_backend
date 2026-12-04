@@ -1,0 +1,64 @@
+{% extends "sqladmin/layout.html" %}
+{% block content %}
+<div class="col-12">
+  <div class="card">
+    <div class="card-header"><h3 class="card-title">Import a WhatsApp template from Meta</h3></div>
+    <div class="card-body">
+      {% for e in errors %}<div class="alert alert-danger">{{ e }}</div>{% endfor %}
+      {% if message %}<div class="alert alert-success">{{ message }}</div>{% endif %}
+
+      {% if templates_list %}
+      <form method="post">
+        <div class="row mb-3">
+          <div class="col-md-4">
+            <label class="form-label">Use as (type)</label>
+            <select name="template_type" class="form-select" required>
+              <option value="">Select...</option>
+              {% for t in types %}<option value="{{ t }}">{{ t }}</option>{% endfor %}
+            </select>
+          </div>
+          <div class="col-md-4">
+            <label class="form-label">Organization</label>
+            <select name="organization_id" class="form-select">
+              <option value="">All organizations</option>
+              {% for o in orgs %}<option value="{{ o.id }}">{{ o.name }}</option>{% endfor %}
+            </select>
+          </div>
+          <div class="col-md-4">
+            <label class="form-label">Language</label>
+            <input name="language" id="language" class="form-control" placeholder="filled from the template">
+          </div>
+        </div>
+        <small class="text-muted d-block mb-3">Language must match the users' preferred language (spanish, english...). The exact Meta code is saved separately. An existing row with the same type, language and organization is replaced.</small>
+
+        <input type="text" id="filter" class="form-control mb-2" placeholder="Filter by name or text">
+        <div style="max-height:420px;overflow:auto" class="mb-3">
+          <table class="table table-sm">
+            <thead><tr><th></th><th>Template</th><th>Meta code</th><th>Status</th><th>Variables</th><th>Body</th><th>Used as</th></tr></thead>
+            <tbody>
+              {% for t in templates_list %}
+              <tr class="tpl-row" data-text="{{ (t.name ~ ' ' ~ t.body)|lower }}">
+                <td><input type="radio" name="selected" value="{{ t.name }}|{{ t.code }}" data-lang="{{ t.language }}" required {% if t.status != 'APPROVED' %}disabled{% endif %}></td>
+                <td>{{ t.name }}<br><small class="text-muted">{{ t.category }}</small></td>
+                <td>{{ t.code }}</td>
+                <td>{{ t.status }}</td>
+                <td>{{ t.variables }}</td>
+                <td style="white-space:pre-wrap">{{ t.body }}{% if t.buttons %}<br><small class="text-muted">Buttons: {{ t.buttons|join(' / ') }}</small>{% endif %}</td>
+                <td>{{ t.used_as }}</td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        <button type="submit" class="btn btn-primary">Save template</button>
+      </form>
+      {% endif %}
+    </div>
+  </div>
+</div>
+<script>
+  document.querySelectorAll('input[name=selected]').forEach(r => r.addEventListener('change', () => { document.querySelector('#language').value = r.dataset.lang; }));
+  const filter = document.querySelector('#filter');
+  if (filter) filter.addEventListener('input', () => { const t = filter.value.toLowerCase(); document.querySelectorAll('.tpl-row').forEach(r => r.style.display = r.dataset.text.includes(t) ? '' : 'none'); });
+</script>
+{% endblock %}

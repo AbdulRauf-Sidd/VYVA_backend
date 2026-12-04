@@ -105,6 +105,7 @@ class TemplateTypeEnum(str, PyEnum):
     engagement_welcome = "engagement_welcome"
     engagement_caretaker_help = "engagement_caretaker_help"
     engagement_caretaker_alert = "engagement_caretaker_alert"
+    emergency_transfer_alert = "emergency_transfer_alert"  # template_type is String(30)
 
 class TwilioWhatsappTemplates(Base):
     __tablename__ = "twilio_whatsapp_templates"
@@ -114,6 +115,7 @@ class TwilioWhatsappTemplates(Base):
     language = Column(String(30), nullable=False)
     template_type = Column(String(30), nullable=False)
     template_id = Column(String(100), nullable=False)
+    meta_language = Column(String(15), nullable=True)  # exact code in Meta (es_ES); empty = derived from language
     organization_id = Column(Integer, ForeignKey("organizations.id", ondelete="CASCADE"), nullable=True)
     is_active = Column(Boolean, default=True)
 

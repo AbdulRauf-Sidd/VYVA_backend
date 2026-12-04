@@ -111,6 +111,8 @@ class Settings(BaseSettings):
     META_WHATSAPP_ACCESS_TOKEN: Optional[str] = Field(default=None, env="META_WHATSAPP_ACCESS_TOKEN")
     META_WHATSAPP_PHONE_NUMBER_ID: Optional[str] = Field(default=None, env="META_WHATSAPP_PHONE_NUMBER_ID")
     META_WHATSAPP_API_VERSION: str = Field(default="v21.0", env="META_WHATSAPP_API_VERSION")
+    # WhatsApp Business Account ID (not the phone number ID), used to list templates in the admin
+    META_WHATSAPP_BUSINESS_ACCOUNT_ID: Optional[str] = Field(default=None, env="META_WHATSAPP_BUSINESS_ACCOUNT_ID")
     # Webhook: the token you enter in the Meta dashboard, and the app secret used to verify X-Hub-Signature-256
     META_WEBHOOK_VERIFY_TOKEN: Optional[str] = Field(default=None, env="META_WEBHOOK_VERIFY_TOKEN")
     META_APP_SECRET: Optional[str] = Field(default=None, env="META_APP_SECRET")
@@ -122,6 +124,8 @@ class Settings(BaseSettings):
     ENGAGEMENT_WAKING_END: int = Field(default=20, env="ENGAGEMENT_WAKING_END")
     # Retry unanswered check-up calls and escalate after 3 misses. Off for now.
     CHECKIN_RETRIES_ENABLED: bool = Field(default=False, env="CHECKIN_RETRIES_ENABLED")
+    # Header key (X-API-Key) for POST /api/v1/caretaker-alerts/transfer. The endpoint is closed while unset.
+    CARETAKER_ALERT_API_KEY: Optional[str] = Field(default=None, env="CARETAKER_ALERT_API_KEY")
     META_WHATSAPP_OTP_HAS_COPY_BUTTON: bool = Field(default=False, env="META_WHATSAPP_OTP_HAS_COPY_BUTTON")
 
     # WhatsApp Configuration (Twilio)

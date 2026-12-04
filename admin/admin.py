@@ -1,8 +1,10 @@
 from sqladmin import Admin, ModelView
+from wtforms import SelectField
+from wtforms.validators import InputRequired
 from core.database import engine
 from models import User, Medication
 from models.authentication import CaretakerSession, CaretakerTempToken
-from models.organization import Organization, OrganizationAgents, TwilioWhatsappTemplates
+from models.organization import Organization, OrganizationAgents, TwilioWhatsappTemplates, TemplateTypeEnum
 from models.onboarding import OnboardingUser
 from models.onboarding import OnboardingLogs
 from models.symptom_checker import SymptomCheckerResponse
@@ -21,6 +23,7 @@ from models.whatsapp_messages import WhatsappMessage
 from models.engagement import EngagementOutreach
 from admin.manual_calls import ManualCallComposeView, ManualCallStatusView
 from admin.manual_whatsapp import ManualWhatsappView, ManualWhatsappStatusView
+from admin.template_import import TemplateImportView
 from admin.brain_coach import BrainCoachQuestionBankView, BrainCoachStatsView
 import os
 
@@ -52,6 +55,15 @@ def setup_admin(app):
             TwilioWhatsappTemplates.language,
             TwilioWhatsappTemplates.template_id,
         ]
+        # A dropdown, so a mistyped type cannot silently stop a message from being sent.
+        # The blank first choice stops a row with an unrecognised type being re-saved as another one.
+        form_overrides = {"template_type": SelectField}
+        form_args = {
+            "template_type": {
+                "choices": [("", "Select a type")] + [(t.value, t.value) for t in TemplateTypeEnum],
+                "validators": [InputRequired()],
+            }
+        }
 
     class MedicationAdmin(ModelView, model=Medication):
         form_excluded_columns = [Medication.logs]
@@ -305,5 +317,6 @@ def setup_admin(app):
     admin.add_view(ManualCallStatusView)
     admin.add_view(ManualWhatsappView)
     admin.add_view(ManualWhatsappStatusView)
+    admin.add_view(TemplateImportView)
     admin.add_view(BrainCoachQuestionBankView)
     admin.add_view(BrainCoachStatsView)

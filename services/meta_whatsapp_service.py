@@ -25,6 +25,30 @@ def meta_language(language: Optional[str]) -> str:
     return META_LANGUAGE_MAP.get(language.lower(), language)
 
 
+def stored_language_code(template_name: str, language: Optional[str]) -> Optional[str]:
+    """
+    The exact Meta code saved for this template and language (e.g. es_ES for 'spanish'), else the
+    language unchanged. Resolved here so every sender gets it, however it looked the template up.
+    """
+    from sqlalchemy import select
+    from core.database import get_sync_session
+    from models.organization import TwilioWhatsappTemplates as T
+
+    try:
+        with get_sync_session() as db:
+            code = db.execute(
+                select(T.meta_language).where(
+                    T.template_id == template_name,
+                    T.language == (language or "english"),
+                    T.meta_language.isnot(None),
+                ).limit(1)
+            ).scalar()
+        return code or language
+    except Exception as e:
+        logger.warning(f"Could not look up the Meta language of template {template_name}: {e}")
+        return language
+
+
 def _clean_param(value: Any) -> str:
     """Meta rejects template parameters with newlines, tabs or 5+ consecutive spaces."""
     text = "" if value is None else str(value)
@@ -151,6 +175,7 @@ def send_meta_whatsapp_template(
         payload: Optional body variables keyed by position, e.g. {1: "https://..."}
         button_payloads: Optional payloads for quick-reply buttons, in button order
     """
+    language = stored_language_code(template_name, language)
     body = build_template_message(to_phone, template_name, language, payload, button_payloads, otp_button)
     url, headers = _request_parts()
     meta = _template_log_meta(template_name, language, payload, button_payloads)
@@ -173,6 +198,7 @@ async def async_send_meta_whatsapp_template(
     otp_button: Optional[str] = None,
 ) -> dict:
     """Async version of send_meta_whatsapp_template."""
+    language = await asyncio.to_thread(stored_language_code, template_name, language)
     body = build_template_message(to_phone, template_name, language, payload, button_payloads, otp_button)
     url, headers = _request_parts()
     meta = _template_log_meta(template_name, language, payload, button_payloads)
