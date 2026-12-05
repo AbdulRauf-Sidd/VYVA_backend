@@ -456,3 +456,26 @@ def test_checkin_escalation(user_id: int = 1, emergency_to: str = None, attempts
         agent_type=AgentTypeEnum.emergency_responder.value, user_id=user_id,
     )
     print(f"Emergency call placed: {response}")
+
+
+def test_whatsapp_call_permission(user_id=1):
+    """
+    REAL: asks ElevenLabs to call the user on WhatsApp with the brain coach agent. If they have not
+    allowed calls yet, they get the permission request first and the call starts once they accept.
+        python -c "from scripts.tests import test_whatsapp_call_permission; test_whatsapp_call_permission(1)"
+    """
+    from sqlalchemy import select
+    from core.database import get_sync_session
+    from models.outbound_call_logs import OutboundCallLog
+    from services.whatsapp_call import make_whatsapp_call
+
+    result = make_whatsapp_call(user_id, "brain_coach")
+    print(f"Result: {result}")
+
+    # the exact request and ElevenLabs reply (only logged if the request got as far as ElevenLabs)
+    with get_sync_session() as db:
+        log = db.execute(select(OutboundCallLog).order_by(OutboundCallLog.id.desc()).limit(1)).scalars().first()
+        if log and (log.params or {}).get("whatsapp_user_id"):
+            sent = {k: v for k, v in log.params.items() if k != "conversation_initiation_client_data"}
+            print(f"Sent: {sent}")
+            print(f"ElevenLabs response: {log.response}")
