@@ -49,6 +49,8 @@ def record_call(*, agent_id, agent_type, phone_number, user_id, payload, respons
     response = response or {}
     conversation_id = response.get("conversation_id") or None
     placed = success and response.get("success") is not False and conversation_id is not None
+    if success and response.get("success") is not False and not conversation_id and (payload or {}).get("whatsapp_user_id"):
+        return  # WhatsApp call awaiting permission: the post-call webhook will create the row
     try:
         with get_sync_session() as db:
             if conversation_id and db.execute(find_call_stmt(conversation_id)).scalars().first():

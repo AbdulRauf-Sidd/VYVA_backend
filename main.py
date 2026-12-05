@@ -25,7 +25,7 @@ from admin.admin import setup_admin
 from celery.app.control import Inspect
 from celery_app import celery_app
 from mcp_tools.mcp_instance import mcp
-from mcp_tools import brain_coach as brain, user, mem0, medication as med, general_features  # dont remove
+from mcp_tools import brain_coach as brain, user, mem0, medication as med, general_features, chat_history, whatsapp_call as wa_call  # dont remove
 from services.searxng import warm_up as searxng_warm_up
 from starlette.middleware.sessions import SessionMiddleware
 import sentry_sdk

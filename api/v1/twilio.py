@@ -7,6 +7,7 @@ from core.database import get_db
 from scripts.utils import get_iso_language, get_user_local_dt, is_doctor_available
 from services.helpers import construct_welcome_message_for_main_agent
 from services.call_context import recent_calls_context
+from services.whatsapp_history import whatsapp_history_context
 from schemas.twilio import TwilioPersonalizationRequest
 
 
@@ -29,6 +30,7 @@ async def personalize_call(
 
     local_time = get_user_local_dt(user.timezone) if user and user.timezone else ""
     recent_calls = await recent_calls_context(db, caller_id, user)
+    whatsapp_history = await whatsapp_history_context(db, caller_id, user)
 
     if not user:
         return {
@@ -46,6 +48,7 @@ async def personalize_call(
                 'mobility_issues': "",
                 "conversation_id": payload.conversation_id,
                 "recent_calls": recent_calls,
+                "whatsapp_history": whatsapp_history,
                 "is_registered": False,
                 "app_user": False,
                 "doctor_available": is_doctor_available(None)
@@ -84,6 +87,7 @@ async def personalize_call(
             "timezone": timezone,
             "conversation_id": payload.conversation_id,
             "recent_calls": recent_calls,
+            "whatsapp_history": whatsapp_history,
             "is_registered": True,
             "app_user": False,
             "doctor_available": is_doctor_available(timezone)
@@ -102,6 +106,7 @@ async def personalize_call(
 
     local_time = get_user_local_dt(user.timezone) if user and user.timezone else ""
     recent_calls = await recent_calls_context(db, payload.caller_id, user)
+    whatsapp_history = await whatsapp_history_context(db, payload.caller_id, user)
 
     if not user:
         return {
@@ -118,6 +123,7 @@ async def personalize_call(
             'mobility_issues': "",
             "conversation_id": payload.conversation_id,
             "recent_calls": recent_calls,
+            "whatsapp_history": whatsapp_history,
             "is_registered": False,
             "app_user": False
         },
@@ -149,6 +155,7 @@ async def personalize_call(
             "timezone": user.timezone,
             "conversation_id": payload.conversation_id,
             "recent_calls": recent_calls,
+            "whatsapp_history": whatsapp_history,
             "is_registered": True,
             "app_user": False
         },

@@ -1,6 +1,7 @@
 """
 Check-up and brain coach sessions delivered over WhatsApp, for users whose preferred communication
-channel is not the phone. A session is a single template message; the reply buttons are handled here.
+channel is not the phone. A session is a single template message. The check-in has reply buttons, handled
+here; the brain coach invite has none, the user just replies to the agent.
 """
 import re
 from datetime import datetime, timezone
@@ -34,7 +35,7 @@ def checkin_channel(user: User) -> str:
 def send_session_whatsapp(db, user: User, session: ScheduledSession, check_in_type: str) -> bool:
     """Send the WhatsApp version of a scheduled session and close the session. False if it could not be sent."""
     if check_in_type == CheckInType.brain_coach.value:
-        kind, template_type, actions = "brain_coach", TemplateTypeEnum.brain_coach_invite.value, ["start", "later"]
+        kind, template_type, actions = "brain_coach", TemplateTypeEnum.brain_coach_invite.value, []
     else:
         kind, template_type, actions = "checkin", TemplateTypeEnum.checkin_whatsapp.value, ["fine", "help"]
     try:
@@ -42,7 +43,7 @@ def send_session_whatsapp(db, user: User, session: ScheduledSession, check_in_ty
             db, template_type=template_type, to_phone=user.phone_number,
             language=user.preferred_consultation_language, organization_id=user.organization_id,
             payload={1: user.first_name or ""},
-            button_payloads=[f"{BUTTON_PREFIX}{kind}:{a}:{session.id}" for a in actions],
+            button_payloads=[f"{BUTTON_PREFIX}{kind}:{a}:{session.id}" for a in actions] or None,
         )
     except Exception as e:
         logger.error(f"WhatsApp {kind} for user {user.id} could not be sent: {e}")

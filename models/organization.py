@@ -106,6 +106,7 @@ class TemplateTypeEnum(str, PyEnum):
     engagement_caretaker_help = "engagement_caretaker_help"
     engagement_caretaker_alert = "engagement_caretaker_alert"
     emergency_transfer_alert = "emergency_transfer_alert"  # template_type is String(30)
+    call_permission = "call_permission"  # WhatsApp call permission request, sent by ElevenLabs
 
 class TwilioWhatsappTemplates(Base):
     __tablename__ = "twilio_whatsapp_templates"

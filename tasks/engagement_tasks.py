@@ -52,7 +52,7 @@ class Run:
 
     # ----- actions -----
     def send_template(self, user: User, flow: str, step: str, template_type: str, variables: dict,
-                      actions: List[str], anchor: datetime, cap: bool = True) -> bool:
+                      anchor: datetime, cap: bool = True) -> bool:
         if self.dry_run:
             self.actions.append(f"user {user.id}: {flow}/{step} -> WhatsApp {template_type}")
             return True
@@ -64,7 +64,7 @@ class Run:
             send_meta_template_by_type(
                 self.db, template_type=template_type, to_phone=user.phone_number,
                 language=user.preferred_consultation_language, organization_id=user.organization_id,
-                payload=variables, button_payloads=[f"{eng.BUTTON_PREFIX}{flow}:{a}:{row.id}" for a in actions],
+                payload=variables,  # no buttons: the user replies in the chat, to the agent
             )
             row.status = "sent"
         except ValueError as e:
@@ -105,8 +105,7 @@ def flow_general(run: Run, users, engaged):
             continue
         name = u.first_name or ""
         if not run.done(u, "general", "nudge", anchor):
-            run.send_template(u, "general", "nudge", TemplateTypeEnum.engagement_nudge.value, {1: name},
-                              ["call_now", "later", "not_today"], anchor)
+            run.send_template(u, "general", "nudge", TemplateTypeEnum.engagement_nudge.value, {1: name}, anchor)
         elif quiet_days >= 7 and not run.done(u, "general", "call", anchor):
             run.place_call(u, "general", "call", eng.text("first_general", u.preferred_consultation_language, name=name), anchor)
 
@@ -125,8 +124,7 @@ def flow_new_user(run: Run, users, engaged):
             continue
         name = u.first_name or ""
         if not run.done(u, "new_user", "welcome", u.created_at):
-            run.send_template(u, "new_user", "welcome", TemplateTypeEnum.engagement_welcome.value, {1: name},
-                              ["call_now", "tomorrow", "not_now"], u.created_at)
+            run.send_template(u, "new_user", "welcome", TemplateTypeEnum.engagement_welcome.value, {1: name}, u.created_at)
         elif age >= timedelta(days=5) and not run.done(u, "new_user", "call", u.created_at):
             run.place_call(u, "new_user", "call", eng.text("first_new_user", u.preferred_consultation_language, name=name), u.created_at)
 
@@ -181,13 +179,13 @@ def flow_brain_coach(run: Run, users, engaged):
         if "nudge" not in steps:
             if run.can_contact(u, "brain_coach") and not _got_weekly_brain_report(run.db, u, run.now):
                 run.send_template(u, "brain_coach", "nudge", TemplateTypeEnum.engagement_brain_coach.value,
-                                  {1: u.first_name or ""}, ["start", "remind"], anchor)
+                                  {1: u.first_name or ""}, anchor)
             continue
         nudge = steps["nudge"]
         if nudge.outcome == "remind" and "reminder" not in steps:
             if run.can_contact(u, "brain_coach"):  # the one-day snooze has to be over
                 run.send_template(u, "brain_coach", "reminder", TemplateTypeEnum.engagement_brain_coach.value,
-                                  {1: u.first_name or ""}, ["start", "remind"], anchor)
+                                  {1: u.first_name or ""}, anchor)
             continue
         last = steps.get("reminder") or nudge
         if run.now - last.sent_at >= timedelta(days=5) and not run.dry_run:
@@ -234,7 +232,7 @@ def flow_medication(run: Run, users, engaged):
         if not run.done(u, "medication", "check", anchor):
             if run.can_contact(u, "medication", cap=False):
                 run.send_template(u, "medication", "check", TemplateTypeEnum.engagement_medication.value,
-                                  {1: u.first_name or ""}, ["all_good", "change_times", "need_help"], anchor, cap=False)
+                                  {1: u.first_name or ""}, anchor, cap=False)
         elif len(streak) >= 4 and not run.done(u, "medication", "caretaker", anchor):
             # Escalation: tell the caretaker (consent required). Off unless ENGAGEMENT_ESCALATION_ENABLED.
             if not settings.ENGAGEMENT_ESCALATION_ENABLED:
@@ -288,7 +286,7 @@ def flow_checkin_missed(run: Run, users, engaged):
         if nudge is None:
             if run.can_contact(u, "checkin", cap=False):
                 run.send_template(u, "checkin", "nudge", TemplateTypeEnum.engagement_checkin_missed.value,
-                                  {1: u.first_name or ""}, ["call_now", "im_fine"], anchor, cap=False)
+                                  {1: u.first_name or ""}, anchor, cap=False)
         elif missed_run[0].scheduled_at > nudge.sent_at and not run.done(u, "checkin", "escalate", anchor):
             # Another miss after we messaged them: hand over to the emergency flow.
             # ESCALATION IS COMMENTED OUT FOR NOW. Uncomment to enable.
