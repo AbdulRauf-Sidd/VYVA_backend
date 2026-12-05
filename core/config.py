@@ -123,6 +123,10 @@ class Settings(BaseSettings):
     ENGAGEMENT_WAKING_START: int = Field(default=9, env="ENGAGEMENT_WAKING_START")  # local hours in which we contact users
     ENGAGEMENT_WAKING_END: int = Field(default=20, env="ENGAGEMENT_WAKING_END")
     # Retry unanswered check-up calls and escalate after 3 misses. Off for now.
+    # true lets a caregiver log in with only a phone number (no OTP)
+    CARETAKER_PHONE_LOGIN_ENABLED: bool = Field(default=False, env="CARETAKER_PHONE_LOGIN_ENABLED")
+    # false pauses the WhatsApp messages Vyva starts: check-ins, brain coach invites and engagement funnels
+    WHATSAPP_INITIATION_ENABLED: bool = Field(default=True, env="WHATSAPP_INITIATION_ENABLED")
     CHECKIN_RETRIES_ENABLED: bool = Field(default=False, env="CHECKIN_RETRIES_ENABLED")
     # Header key (X-API-Key) for POST /api/v1/caretaker-alerts/transfer. The endpoint is closed while unset.
     CARETAKER_ALERT_API_KEY: Optional[str] = Field(default=None, env="CARETAKER_ALERT_API_KEY")

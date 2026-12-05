@@ -306,6 +306,9 @@ FLOWS = (flow_general, flow_new_user, flow_brain_coach, flow_medication, flow_ch
 
 def run_flows(dry_run: bool = False, user_ids: Optional[List[int]] = None) -> List[str]:
     """Run every flow once. Returns what was (or, with dry_run, would be) done."""
+    if not settings.WHATSAPP_INITIATION_ENABLED and not dry_run:
+        logger.info("Engagement flows skipped: WHATSAPP_INITIATION_ENABLED is false")
+        return []
     now = datetime.now(timezone.utc)
     with SessionLocal() as db:
         stmt = select(User).where(

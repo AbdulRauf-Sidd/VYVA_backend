@@ -111,6 +111,49 @@ async def phone_login(request: Request, response: Response, body: PhoneRequest, 
     }
 
 
+# No OTP: knowing the phone number is enough to get in. Off unless CARETAKER_PHONE_LOGIN_ENABLED.
+@router.post("/caretaker-phone-login/", response_model=StandardSuccessResponse)
+async def caretaker_phone_login(request: Request, response: Response, body: PhoneRequest, db: AsyncSession = Depends(get_db)):
+    if not settings.CARETAKER_PHONE_LOGIN_ENABLED:
+        raise HTTPException(status_code=404, detail="Not Found")
+    if not is_valid_phone_number(body.phone):
+        raise HTTPException(status_code=400, detail="Invalid phone number")
+
+    result = await db.execute(select(Caretaker).where(Caretaker.phone_number == body.phone))
+    caretaker = result.scalar_one_or_none()
+    if not caretaker:
+        raise HTTPException(status_code=400, detail="No Caretaker found with this phone number")
+
+    session_id = await create_user_session(
+        db,
+        caretaker.id,
+        user_type='caretaker',
+        user_agent=request.headers.get("User-Agent"),
+        ip_address=request.client.host
+    )
+
+    set_cookie(response, session_id)
+
+    result = await db.execute(
+        select(User)
+        .options(selectinload(User.caretaker))
+        .where(User.caretaker_id == caretaker.id)
+        .order_by(User.id)
+        .limit(1)
+    )
+    user = result.scalar_one_or_none()
+
+    # same shape as /caretaker-verify-otp/
+    return {
+        "success": True,
+        "message": "Login successful",
+        "data": {
+            "user_id": user.id,
+            "name": user.caretaker.full_name,
+        } if user else None
+    }
+
+
 @router.post("/caretaker-verify-otp/", response_model=StandardSuccessResponse)
 async def caretaker_verify_otp(request: Request, response: Response, body: VerifyOtpRequest, db: AsyncSession = Depends(get_db)):
     id, msg = await verify_otp_helper(db, body.session_id, body.otp, 'caretaker')

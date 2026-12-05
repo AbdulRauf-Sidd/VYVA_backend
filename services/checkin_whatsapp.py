@@ -9,6 +9,7 @@ from typing import Optional
 
 from sqlalchemy import select
 
+from core.config import settings
 from core.database import SessionLocal
 from core.logging import get_logger
 from models.organization import TemplateTypeEnum
@@ -34,6 +35,13 @@ def checkin_channel(user: User) -> str:
 
 def send_session_whatsapp(db, user: User, session: ScheduledSession, check_in_type: str) -> bool:
     """Send the WhatsApp version of a scheduled session and close the session. False if it could not be sent."""
+    if not settings.WHATSAPP_INITIATION_ENABLED:
+        # Paused: close the session as handled, so the caller does not fall back to a phone call.
+        session.is_completed = True
+        session.completed_at = datetime.now(timezone.utc)
+        session.status = "whatsapp_paused"
+        db.commit()
+        return True
     if check_in_type == CheckInType.brain_coach.value:
         kind, template_type, actions = "brain_coach", TemplateTypeEnum.brain_coach_invite.value, []
     else:
