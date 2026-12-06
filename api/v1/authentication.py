@@ -236,12 +236,10 @@ async def magic_login_caretaker(
 
     data = await request.json()
     token = data.get("token")
-    phone = data.get("phone")
 
     if not token:
         raise HTTPException(status_code=400, detail="Token missing")
-    if not phone:
-        raise HTTPException(status_code=400, detail="Phone missing")
+    # a phone number may still be sent by older frontends; it was never checked against the token
     
     result = await db.execute(
         select(CaretakerTempToken).where(CaretakerTempToken.token == token)
@@ -267,7 +265,20 @@ async def magic_login_caretaker(
 
     set_cookie(response, session_id)
 
-    return {"success": True, "message": "Magic login successful"}
+    result = await db.execute(
+        select(User)
+        .options(selectinload(User.caretaker))
+        .where(User.caretaker_id == user_id)
+        .order_by(User.id)
+        .limit(1)
+    )
+    user = result.scalar_one_or_none()
+
+    return {
+        "success": True,
+        "message": "Magic login successful",
+        "data": {"user_id": user.id, "name": user.caretaker.full_name} if user else None,
+    }
 
 
 @router.post("/session/", response_model=SessionCheckResponse)

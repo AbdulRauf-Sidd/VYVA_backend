@@ -12,7 +12,8 @@ from sqlalchemy import false
 from services.helpers import construct_whatsapp_brain_coach_message, generate_random_string
 from services.whatsapp_service import whatsapp_service
 from services.email_service import email_service
-from services.meta_whatsapp_service import async_send_meta_template_by_type
+from services.meta_whatsapp_service import async_send_meta_template_by_type, find_template_async
+from services.brain_coach_report_link import caretaker_login_link
 from scripts.utils import LANGUAGE_MAP, get_iso_language, get_zoneinfo_safe
 import logging
 from typing import Dict, List, Optional
@@ -403,7 +404,32 @@ async def send_brain_coach_report(
 
         # Caretaker gets the score first: the user's report below has several early returns
         caretaker = user.caretaker
-        if responses and caretaker and caretaker.phone_number and caretaker.is_active is not False:
+        # Red Cross users with a caregiver get the newer templates carrying a caregiver login link.
+        # A missing template falls back to the older message for that recipient.
+        login_link = None
+        if responses:
+            try:
+                login_link = await caretaker_login_link(db, user)
+            except Exception as e:
+                logger.error(f"Brain coach login link for user {user.id} failed: {e}")
+
+        caretaker_sent_link = False
+        if login_link and caretaker.phone_number and await find_template_async(
+                db, TemplateTypeEnum.brain_coach_report_caretaker.value, caretaker.language, user.organization_id):
+            caretaker_sent_link = True
+            try:
+                await async_send_meta_template_by_type(
+                    db,
+                    template_type=TemplateTypeEnum.brain_coach_report_caretaker.value,
+                    to_phone=caretaker.phone_number,
+                    language=caretaker.language,
+                    organization_id=user.organization_id,
+                    payload={1: caretaker.full_name, 2: user.full_name, 3: login_link},
+                )
+            except Exception as e:
+                logger.error(f"Brain coach caretaker report for user {user.id} failed: {e}")
+
+        if not caretaker_sent_link and responses and caretaker and caretaker.phone_number and caretaker.is_active is not False:
             score = sum(response.score for response in responses)
             max_score = sum(response.question.max_score or 1 for response in responses)
             session_date = responses[0].created.astimezone(get_zoneinfo_safe(user.timezone)).strftime("%d/%m/%Y")
@@ -473,6 +499,23 @@ async def send_brain_coach_report(
                 phone_number = user.secondary_phone
             else:
                 phone_number = user.phone_number
+
+            if phone_number and login_link and await find_template_async(
+                    db, TemplateTypeEnum.brain_coach_report_user.value,
+                    user.preferred_consultation_language, user.organization_id):
+                try:
+                    await async_send_meta_template_by_type(
+                        db,
+                        template_type=TemplateTypeEnum.brain_coach_report_user.value,
+                        to_phone=phone_number,
+                        language=user.preferred_consultation_language,
+                        organization_id=user.organization_id,
+                        payload={1: user.first_name or "", 2: login_link},
+                    )
+                except Exception as e:
+                    logger.error(f"Brain coach report for user {user.id} failed: {e}")
+                    return {"success": False, "message": "Report could not be sent"}
+                return {"success": True, "message": "Report sent via WhatsApp"}
 
             if phone_number:
                 stmt = (

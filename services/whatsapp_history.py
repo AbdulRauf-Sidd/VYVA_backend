@@ -20,7 +20,9 @@ logger = logging.getLogger(__name__)
 LOOKBACK = timedelta(hours=24)
 MAX_MESSAGES = 16
 MAX_TEXT = 500
-SECRET_TEMPLATE_TYPES = ("otp", "magic_link", "caretaker_magic_link")  # codes and login links
+SECRET_TEMPLATE_TYPES = (  # codes and login links
+    "otp", "magic_link", "caretaker_magic_link", "brain_coach_report_user", "brain_coach_report_caretaker",
+)
 
 
 def _digits(phone: str | None) -> str:
