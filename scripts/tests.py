@@ -479,3 +479,34 @@ def test_whatsapp_call_permission(user_id=1):
             sent = {k: v for k, v in log.params.items() if k != "conversation_initiation_client_data"}
             print(f"Sent: {sent}")
             print(f"ElevenLabs response: {log.response}")
+
+
+def test_caretaker_magic_link(phone_number):
+    """
+    Prints a caregiver login link to open in the browser. Sends nothing, but saves a real login token.
+        python -c "from scripts.tests import test_caretaker_magic_link; test_caretaker_magic_link('+34600000000')"
+    """
+    from datetime import datetime, timedelta, timezone
+    from sqlalchemy import select
+    from core.config import settings
+    from core.database import get_sync_session
+    from models.authentication import CaretakerTempToken
+    from models.user import Caretaker
+    from services.brain_coach_report_link import BASE_URL
+
+    with get_sync_session() as db:
+        caretaker = db.execute(
+            select(Caretaker).where(Caretaker.phone_number == phone_number)
+        ).scalars().first()
+        if not caretaker:
+            print(f"No caregiver with phone number {phone_number}")
+            return
+        token = CaretakerTempToken(
+            caretaker_id=caretaker.id,
+            expires_at=datetime.now(timezone.utc) + timedelta(minutes=settings.SESSION_DURATION),
+            used=False,
+        )
+        db.add(token)
+        db.commit()
+        print(f"Caregiver: {caretaker.full_name} (id {caretaker.id})")
+        print(f"{BASE_URL}/magic-login?token={token.token}")

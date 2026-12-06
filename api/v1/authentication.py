@@ -277,7 +277,11 @@ async def magic_login_caretaker(
     return {
         "success": True,
         "message": "Magic login successful",
-        "data": {"user_id": user.id, "name": user.caretaker.full_name} if user else None,
+        "data": {
+            "user_id": user.id,
+            "name": user.caretaker.full_name,
+            "phone_number": user.caretaker.phone_number,
+        } if user else None,
     }
 
 
