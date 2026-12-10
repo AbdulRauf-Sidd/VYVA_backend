@@ -1,6 +1,7 @@
 """
 Engagement funnels. Runs hourly, one function per flow (see docs/engagement_funnels_plan.md).
 
+The admin "Engagement Status" page (services/engagement_status.py) mirrors these rules.
 Every flow follows the same shape: find users who qualify, check the shared gate (opt-in, waking hours,
 snooze, daily cap), then send a WhatsApp template or queue a call. What was done is recorded in
 engagement_outreach, which is also how a step is prevented from firing twice in the same episode.

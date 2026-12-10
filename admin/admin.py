@@ -24,6 +24,7 @@ from models.engagement import EngagementOutreach
 from admin.manual_calls import ManualCallComposeView, ManualCallStatusView
 from admin.manual_whatsapp import ManualWhatsappView, ManualWhatsappStatusView
 from admin.template_import import TemplateImportView
+from admin.engagement_status import EngagementStatusView
 from admin.brain_coach import BrainCoachQuestionBankView, BrainCoachStatsView
 import os
 
@@ -318,5 +319,6 @@ def setup_admin(app):
     admin.add_view(ManualWhatsappView)
     admin.add_view(ManualWhatsappStatusView)
     admin.add_view(TemplateImportView)
+    admin.add_view(EngagementStatusView)
     admin.add_view(BrainCoachQuestionBankView)
     admin.add_view(BrainCoachStatsView)

@@ -1,0 +1,32 @@
+{% extends "sqladmin/layout.html" %}
+{% block content %}
+<div class="col-12">
+  <div class="card">
+    <div class="card-header"><h3 class="card-title">Engagement status</h3></div>
+    <div class="card-body">
+      {% if paused %}<div class="alert alert-warning">WhatsApp is paused: no funnel is running.</div>{% endif %}
+      <p class="text-muted">Opted-in users only. Times are in each user's timezone and assume they do nothing: a reply, an answered call or a finished session resets them. A dash means it depends on something that has not happened yet.</p>
+      <input type="text" id="filter" class="form-control mb-2" placeholder="Filter by name, user id, flow or text">
+      <div style="overflow:auto">
+        <table class="table table-sm">
+          <thead><tr><th>User</th><th>Flow</th><th>Stage</th><th>Next trigger</th><th>Expected</th><th>Held back by</th></tr></thead>
+          <tbody>
+            {% for r in rows %}
+            <tr class="status-row" data-text="{{ (r.name ~ ' #' ~ r.user_id ~ ' ' ~ r.flow ~ ' ' ~ r.stage ~ ' ' ~ r.next ~ ' ' ~ r.held)|lower }}">
+              <td>{{ r.name }} <small class="text-muted">#{{ r.user_id }}</small></td>
+              <td>{{ r.flow }}</td><td>{{ r.stage }}</td><td>{{ r.next }}</td><td>{{ r.expected }}</td><td>{{ r.held }}</td>
+            </tr>
+            {% else %}
+            <tr><td colspan="6">No users have engagement outreach turned on.</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</div>
+<script>
+  const filter = document.querySelector('#filter');
+  filter.addEventListener('input', () => { const t = filter.value.toLowerCase(); document.querySelectorAll('.status-row').forEach(r => r.style.display = r.dataset.text.includes(t) ? '' : 'none'); });
+</script>
+{% endblock %}

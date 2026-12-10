@@ -516,6 +516,7 @@ async def onboard_user_zamora(
             timezone=timezone,
             country=country,
             organization_id=organization.id,
+            engagement_outreach=True,  # WhatsApp engagement funnels are on for new Zamora users
         )
 
         db.add(user)
