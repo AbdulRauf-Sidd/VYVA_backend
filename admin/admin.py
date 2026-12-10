@@ -1,3 +1,4 @@
+from markupsafe import Markup
 from sqladmin import Admin, ModelView
 from wtforms import SelectField
 from wtforms.validators import InputRequired
@@ -26,6 +27,8 @@ from admin.manual_whatsapp import ManualWhatsappView, ManualWhatsappStatusView
 from admin.template_import import TemplateImportView
 from admin.engagement_status import EngagementStatusView
 from admin.brain_coach import BrainCoachQuestionBankView, BrainCoachStatsView
+from services.meta_templates import fetch_meta_templates
+from services.meta_whatsapp_service import meta_language
 import os
 
 def setup_admin(app):
@@ -49,7 +52,14 @@ def setup_admin(app):
         column_searchable_list = [Caretaker.name, Caretaker.phone_number, Caretaker.email]
 
     class TwilioWhatsappTemplatesAdmin(ModelView, model=TwilioWhatsappTemplates):
-        column_list = "__all__"
+        page_size = 50
+        # "body" is not stored: list() reads it from Meta on each page load
+        column_list = ["id", "name", "language", "template_type", "body", "template_id",
+                       "meta_language", "organization_id", "is_active"]
+        column_export_list = [c for c in column_list if c != "body"]
+        column_formatters = {
+            "body": lambda row, _: Markup('<div style="white-space: pre-wrap; width: 400px">{}</div>').format(row.body)
+        }
         column_searchable_list = [
             TwilioWhatsappTemplates.name,
             TwilioWhatsappTemplates.template_type,
@@ -65,6 +75,19 @@ def setup_admin(app):
                 "validators": [InputRequired()],
             }
         }
+
+        async def list(self, request):
+            pagination = await super().list(request)
+            try:
+                bodies = {(t["name"], t["code"]): t["body"] for t in await fetch_meta_templates()}
+                missing = "Not found in Meta"
+            except RuntimeError as e:
+                bodies, missing = {}, str(e)
+            for row in pagination.rows:
+                # the same language code the message would be sent with
+                code = row.meta_language or meta_language(row.language)
+                row.body = bodies.get((row.template_id, code), missing)
+            return pagination
 
     class MedicationAdmin(ModelView, model=Medication):
         form_excluded_columns = [Medication.logs]
