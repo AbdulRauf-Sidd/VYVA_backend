@@ -5,7 +5,7 @@
     <div class="card-header"><h3 class="card-title">Engagement status</h3></div>
     <div class="card-body">
       {% if paused %}<div class="alert alert-warning">WhatsApp is paused: no funnel is running.</div>{% endif %}
-      <p class="text-muted">Opted-in users only. Times are in each user's timezone and assume they do nothing: a reply, an answered call or a finished session resets them. A dash means it depends on something that has not happened yet.</p>
+      <p class="text-muted">Opted-in users only. Times are in each user's timezone and assume they do nothing: a reply, an answered call or a finished session resets them. A message due close to a reminder, session or call is delayed 30-45 minutes. A dash means it depends on something that has not happened yet.</p>
       <input type="text" id="filter" class="form-control mb-2" placeholder="Filter by name, user id, flow or text">
       <div style="overflow:auto">
         <table class="table table-sm">

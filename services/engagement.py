@@ -3,11 +3,11 @@ Engagement funnels: shared helpers, copy and the handler for funnel button taps.
 The flows themselves live in tasks/engagement_tasks.py.
 """
 import re
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, time, timedelta, timezone
 from typing import Dict, Optional
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 
 from core.config import settings
 from core.database import SessionLocal
@@ -15,6 +15,8 @@ from core.logging import get_logger
 from models.eleven_labs_sessions import ElevenLabsSessions
 from models.engagement import EngagementOutreach
 from models.manual_calls import ManualCall
+from models.manual_whatsapp import ManualWhatsapp
+from models.medication import Medication, MedicationTime
 from models.organization import TemplateTypeEnum
 from models.user import User
 from models.user_check_ins import CheckInType, CheckinLog, CheckinLogStatusEnum, ScheduledSession, UserCheckin
@@ -137,6 +139,69 @@ def cap_used(db, user_id: int, tz: Optional[str], now: datetime) -> bool:
             EngagementOutreach.sent_at >= local_day_start_utc(tz, now),
         ).limit(1)
     ).first() is not None
+
+
+# ---------- clashes ----------
+
+CLASH_WINDOW = timedelta(minutes=30)
+
+
+def has_clash(db, user: User, now: datetime) -> bool:
+    """True if something else reaches this user within 30 minutes of now: a medication reminder, check-in
+    or brain coach session, scheduled call or message, a recent call, or another engagement message."""
+    start, end = now - CLASH_WINDOW, now + CLASH_WINDOW
+    zone = get_zoneinfo_safe(user.timezone)
+    today = now.astimezone(zone).date()
+
+    def near(local_time) -> bool:
+        return local_time is not None and start <= datetime.combine(today, local_time, tzinfo=zone) <= end
+
+    medication_times = db.execute(
+        select(MedicationTime.time_of_day, MedicationTime.days_of_week)
+        .join(Medication, Medication.id == MedicationTime.medication_id)
+        .where(
+            Medication.user_id == user.id, Medication.is_active.is_(True),
+            or_(Medication.start_date.is_(None), Medication.start_date <= today),
+            or_(Medication.end_date.is_(None), Medication.end_date >= today),
+        )
+    ).all()
+    if any(near(at) and (not days or today.weekday() in days) for at, days in medication_times):
+        return True
+
+    # check-in and brain coach, by their daily time (a day they are not due only costs a short delay)
+    checkins = db.execute(
+        select(UserCheckin).where(UserCheckin.user_id == user.id, UserCheckin.is_active.is_(True))
+    ).scalars().all()
+    default_times = {CheckInType.check_up_call.value: time(10, 0), CheckInType.brain_coach.value: time(15, 0)}
+    if any(near(c.check_in_time or default_times.get(c.check_in_type)) for c in checkins):
+        return True
+
+    queries = [
+        # general reminders and sessions started on demand
+        select(ScheduledSession.id)
+        .outerjoin(UserCheckin, UserCheckin.id == ScheduledSession.user_checkin_id)
+        .where(
+            or_(ScheduledSession.user_id == user.id, UserCheckin.user_id == user.id),
+            ScheduledSession.scheduled_at.between(start, end),
+            or_(ScheduledSession.is_cancelled.is_(None), ScheduledSession.is_cancelled.is_(False)),
+        ),
+        select(ManualCall.id).where(
+            ManualCall.user_id == user.id, ManualCall.scheduled_at.between(start, end),
+            ManualCall.status.not_in(("cancelled", "failed")),
+        ),
+        select(ManualWhatsapp.id).where(
+            ManualWhatsapp.user_id == user.id, ManualWhatsapp.scheduled_at.between(start, end),
+            ManualWhatsapp.status.not_in(("cancelled", "failed")),
+        ),
+        select(ElevenLabsSessions.id).where(
+            ElevenLabsSessions.user_id == user.id, ElevenLabsSessions.created >= start,
+        ),
+        select(EngagementOutreach.id).where(
+            EngagementOutreach.user_id == user.id, EngagementOutreach.channel != "none",
+            EngagementOutreach.sent_at >= start,
+        ),
+    ]
+    return any(db.execute(query.limit(1)).first() is not None for query in queries)
 
 
 # ---------- actions ----------

@@ -30,6 +30,7 @@ def _aware(value):
 class _Status:
     def __init__(self, db, now: datetime):
         self.db, self.now, self.rows = db, now, []
+        self.taken: set = set()  # (user id, local date) already used by the one-a-day limit
 
     def local(self, user, value) -> str:
         return _aware(value).astimezone(get_zoneinfo_safe(user.timezone)).strftime("%d %b %H:%M")
@@ -63,6 +64,13 @@ class _Status:
                 expected_at = eng.tomorrow_morning_utc(user.timezone, self.now)
                 held.append("already contacted today")
             expected_at = eng.clamp_to_waking(expected_at, user.timezone)
+            if cap and template and not blocked:
+                zone = get_zoneinfo_safe(user.timezone)
+                while (user.id, expected_at.astimezone(zone).date()) in self.taken:
+                    expected_at = eng.tomorrow_morning_utc(user.timezone, expected_at)
+                    if "one message a day" not in held:
+                        held.append("one message a day")
+                self.taken.add((user.id, expected_at.astimezone(zone).date()))
             expected = "next hourly run" if expected_at <= self.now else self.local(user, expected_at)
         self.rows.append({"user_id": user.id, "name": user.full_name, "flow": flow, "stage": stage,
                           "next": next_step, "expected": expected, "held": ", ".join(held),
@@ -145,7 +153,7 @@ class _Status:
         else:
             self.add(user, "medication", self.sent(user, done["caretaker"]), "nothing until a reminder is confirmed")
 
-    def checkin_missed(self, user, checkin):
+    def checkin_missed(self, user, checkin, engaged):
         if not checkin:
             return
         sessions = self.db.execute(
@@ -163,6 +171,9 @@ class _Status:
         rule = "message after 2 missed days in a row"
         if not missed or self.now - _aware(missed[0].scheduled_at) > timedelta(hours=36):
             return self.add(user, "checkin", "no recent misses", rule)
+        last = _aware(engaged.get(user.id))
+        if last and last > _aware(missed[0].scheduled_at):
+            return self.add(user, "checkin", "in touch since the last miss", rule)
         count = f"{len(missed)} missed check-in(s) in a row"
         nudge = self.history(user, "checkin", _aware(missed[-1].scheduled_at)).get("nudge")
         if nudge:
@@ -170,7 +181,7 @@ class _Status:
                      blocked="this step is disabled")
         else:
             self.add(user, "checkin", count, rule, self.now if len(missed) >= 2 else None,
-                     TemplateTypeEnum.engagement_checkin_missed, cap=False)
+                     TemplateTypeEnum.engagement_checkin_missed)
 
 
 def engagement_status(db, now: datetime | None = None) -> list[dict]:
@@ -202,9 +213,10 @@ def engagement_status(db, now: datetime | None = None) -> list[dict]:
             .where(BrainCoachResponses.user_id.in_(ids)).group_by(BrainCoachResponses.user_id)
         ).all())
         for user in eligible:
-            status.general(user, engaged)
+            # same order as FLOWS: it decides who gets the day's one message
+            status.medication(user)
+            status.checkin_missed(user, checkins.get((user.id, CheckInType.check_up_call.value)), engaged)
             status.new_user(user, engaged)
             status.brain_coach(user, checkins.get((user.id, CheckInType.brain_coach.value)), sessions.get(user.id))
-            status.medication(user)
-            status.checkin_missed(user, checkins.get((user.id, CheckInType.check_up_call.value)))
+            status.general(user, engaged)
     return sorted(status.rows, key=lambda r: (r["sort"], r["user_id"]))

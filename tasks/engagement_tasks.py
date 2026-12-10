@@ -6,6 +6,7 @@ Every flow follows the same shape: find users who qualify, check the shared gate
 snooze, daily cap), then send a WhatsApp template or queue a call. What was done is recorded in
 engagement_outreach, which is also how a step is prevented from firing twice in the same episode.
 """
+import random
 from datetime import datetime, timedelta, timezone
 from typing import List, Optional
 
@@ -37,6 +38,8 @@ class Run:
     def __init__(self, db, now: datetime, dry_run: bool):
         self.db, self.now, self.dry_run = db, now, dry_run
         self.actions: List[str] = []
+        self.delays: dict = {}  # user id -> when their delayed messages will be retried
+        self.capped: set = set()  # dry run only: users who would have used today's message
 
     # ----- gate -----
     def can_contact(self, user: User, flow: str, cap: bool = True) -> bool:
@@ -44,7 +47,7 @@ class Run:
             return False
         if eng.is_snoozed(self.db, user.id, flow, self.now):
             return False
-        if cap and eng.cap_used(self.db, user.id, user.timezone, self.now):
+        if cap and (user.id in self.capped or eng.cap_used(self.db, user.id, user.timezone, self.now)):
             return False
         return True
 
@@ -54,7 +57,14 @@ class Run:
     # ----- actions -----
     def send_template(self, user: User, flow: str, step: str, template_type: str, variables: dict,
                       anchor: datetime, cap: bool = True) -> bool:
+        # Not on top of a reminder, session or call: try again 30-45 minutes later, when the flows
+        # run afresh for this user, so the message only goes if its condition still holds.
+        if eng.has_clash(self.db, user, self.now):
+            self.delay(user, flow)
+            return False
         if self.dry_run:
+            if cap:
+                self.capped.add(user.id)
             self.actions.append(f"user {user.id}: {flow}/{step} -> WhatsApp {template_type}")
             return True
         row = EngagementOutreach(user_id=user.id, flow=flow, step=step, channel="whatsapp",
@@ -78,6 +88,20 @@ class Run:
             row.error = str(e)[:500]
         self.db.commit()
         return True
+
+    def delay(self, user: User, flow: str):
+        if self.dry_run:
+            self.actions.append(f"user {user.id}: {flow} -> delayed 30-45 min (something else is due around now)")
+            return
+        until = self.delays.get(user.id)
+        if until is None:
+            seconds = random.randint(30 * 60, 45 * 60)
+            until = self.delays[user.id] = self.now + timedelta(seconds=seconds)
+            run_engagement_flows.apply_async(kwargs={"user_ids": [user.id]}, countdown=seconds + 5)
+        # holds the flow back from the hourly run until then
+        self.db.add(EngagementOutreach(user_id=user.id, flow=flow, step="delayed", channel="none", status="sent",
+                                       snooze_until=until, counts_toward_cap=False))
+        self.db.commit()
 
     def place_call(self, user: User, flow: str, step: str, first_message: str, anchor: datetime, cap: bool = True):
         """Escalation: a main-agent call. Off unless ENGAGEMENT_ESCALATION_ENABLED."""
@@ -229,6 +253,13 @@ def flow_medication(run: Run, users, engaged):
             streak.append(minute)
         if len(streak) < 2:
             continue
+        if run.db.execute(
+            select(MedicationLog.id).where(
+                MedicationLog.user_id == u.id, MedicationLog.status == MedicationStatus.taken.value,
+                MedicationLog.created_at > streak[0],
+            ).limit(1)
+        ).first():
+            continue  # confirmed a newer reminder, still inside the grace period
         anchor = streak[-1]  # start of the streak, so a growing streak does not fire again
         if not run.done(u, "medication", "check", anchor):
             if run.can_contact(u, "medication", cap=False):
@@ -281,13 +312,15 @@ def flow_checkin_missed(run: Run, users, engaged):
         # Check-in calls are tried once a day now, so "two misses" means two days in a row.
         if len(missed_run) < 2 or (run.now - missed_run[0].scheduled_at) > timedelta(hours=36):
             continue
+        if (engaged.get(u.id) or missed_run[0].scheduled_at) > missed_run[0].scheduled_at:
+            continue  # they have been in touch since the last miss
         anchor = missed_run[-1].scheduled_at  # start of the run, so one message per run of misses
         nudge = next((r for r in eng.flow_rows(run.db, u.id, "checkin", anchor) if r.step == "nudge"), None)
 
         if nudge is None:
-            if run.can_contact(u, "checkin", cap=False):
+            if run.can_contact(u, "checkin"):
                 run.send_template(u, "checkin", "nudge", TemplateTypeEnum.engagement_checkin_missed.value,
-                                  {1: u.first_name or ""}, anchor, cap=False)
+                                  {1: u.first_name or ""}, anchor)
         elif missed_run[0].scheduled_at > nudge.sent_at and not run.done(u, "checkin", "escalate", anchor):
             # Another miss after we messaged them: hand over to the emergency flow.
             # ESCALATION IS COMMENTED OUT FOR NOW. Uncomment to enable.
@@ -302,7 +335,8 @@ def flow_checkin_missed(run: Run, users, engaged):
             #     run.db.commit()
 
 
-FLOWS = (flow_general, flow_new_user, flow_brain_coach, flow_medication, flow_checkin_missed)
+# Order is priority: all but medication share one message per user per day.
+FLOWS = (flow_medication, flow_checkin_missed, flow_new_user, flow_brain_coach, flow_general)
 
 
 def run_flows(dry_run: bool = False, user_ids: Optional[List[int]] = None) -> List[str]:
@@ -336,5 +370,5 @@ def run_flows(dry_run: bool = False, user_ids: Optional[List[int]] = None) -> Li
 
 
 @celery_app.task(name="run_engagement_flows")
-def run_engagement_flows():
-    run_flows()
+def run_engagement_flows(user_ids: Optional[List[int]] = None):
+    run_flows(user_ids=user_ids)
