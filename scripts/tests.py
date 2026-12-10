@@ -510,3 +510,73 @@ def test_caretaker_magic_link(phone_number):
         db.commit()
         print(f"Caregiver: {caretaker.full_name} (id {caretaker.id})")
         print(f"{BASE_URL}/magic-login?token={token.token}")
+
+
+CALL_PERMISSION_TEMPLATE = "vyva_welcome_call_offer_v2"
+
+
+def test_send_call_offer_template(user_id: int = 1):
+    """
+    REAL send: the call permission template to the user, directly through Meta. No call is placed.
+        python -c "from scripts.tests import test_send_call_offer_template; test_send_call_offer_template(1)"
+    """
+    import asyncio
+    import re
+    from services.meta_templates import fetch_meta_templates
+    from services.meta_whatsapp_service import send_meta_whatsapp_template
+
+    with get_sync_session() as db:
+        user = db.get(User, user_id)
+        phone, first_name = user.phone_number, user.first_name or ""
+
+    template = next((t for t in asyncio.run(fetch_meta_templates())
+                     if t["name"] == CALL_PERMISSION_TEMPLATE and t["code"] == "en"), None)
+    if not template:
+        print(f"Meta has no {CALL_PERMISSION_TEMPLATE} template in 'en'")
+        return
+    print(f"Template ({template['status']}): {template['body']}")
+    # any numbered variable in the body gets the user's first name
+    payload = {n: first_name for n in re.findall(r"\{\{\s*(\d+)\s*\}\}", template["body"])}
+    print(send_meta_whatsapp_template(phone, CALL_PERMISSION_TEMPLATE, "en", payload=payload or None))
+
+
+def test_elevenlabs_whatsapp_call(user_id: int = 1, agent_type: str = "main_agent"):
+    """
+    REAL call through ElevenLabs' WhatsApp calling API, printing its raw answer. Rings at once if the user
+    has already allowed calls; otherwise ElevenLabs sends the permission template first.
+        python -c "from scripts.tests import test_elevenlabs_whatsapp_call; test_elevenlabs_whatsapp_call(1)"
+    """
+    import requests
+    from sqlalchemy import select
+    from core.config import settings
+    from models.organization import OrganizationAgents
+    from services.helpers import construct_user_dynamic_variables
+    from services.meta_whatsapp_service import normalize_phone
+    from services.whatsapp_call import URL
+
+    with get_sync_session() as db:
+        user = db.get(User, user_id)
+        agent_id = db.execute(
+            select(OrganizationAgents.agent_id).where(
+                OrganizationAgents.organization_id == user.organization_id,
+                OrganizationAgents.agent_type == agent_type,
+                OrganizationAgents.is_active.is_(True),
+            )
+        ).scalars().first()
+        if not agent_id:
+            print(f"No active {agent_type} agent for organization {user.organization_id}")
+            return
+        variables = {**construct_user_dynamic_variables(user), "last_name": user.last_name}
+        phone = normalize_phone(user.phone_number)
+
+    response = requests.post(URL, headers={"xi-api-key": settings.ELEVENLABS_API_KEY}, timeout=30, json={
+        "whatsapp_phone_number_id": settings.META_WHATSAPP_PHONE_NUMBER_ID,
+        "whatsapp_user_id": phone,
+        "whatsapp_call_permission_request_template_name": CALL_PERMISSION_TEMPLATE,
+        "whatsapp_call_permission_request_template_language_code": "en",
+        "agent_id": agent_id,
+        "conversation_initiation_client_data": {
+            "dynamic_variables": {k: "" if v is None else v for k, v in variables.items()},
+        },
+    })
+    print(response.status_code, response.text)
