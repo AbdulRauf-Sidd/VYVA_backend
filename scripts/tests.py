@@ -572,7 +572,7 @@ def test_elevenlabs_whatsapp_call(user_id: int = 1, agent_type: str = "main_agen
     response = requests.post(URL, headers={"xi-api-key": settings.ELEVENLABS_API_KEY}, timeout=30, json={
         "whatsapp_phone_number_id": settings.META_WHATSAPP_PHONE_NUMBER_ID,
         "whatsapp_user_id": phone,
-        "whatsapp_call_permission_request_template_name": CALL_PERMISSION_TEMPLATE,
+        "whatsapp_call_permission_request_template_name": "call_permission_test",
         "whatsapp_call_permission_request_template_language_code": "en",
         "agent_id": agent_id,
         "conversation_initiation_client_data": {
