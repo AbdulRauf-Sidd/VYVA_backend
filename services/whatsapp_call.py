@@ -30,10 +30,12 @@ AGENTS = {
     AgentTypeEnum.main_agent.value: None,
     AgentTypeEnum.check_in.value: generate_check_up_conversation_plan,
     AgentTypeEnum.brain_coach.value: generate_brain_coach_conversation_plan,
+    AgentTypeEnum.medication_manager.value: None,
 }
 
 
-def make_whatsapp_call(user_id: int, agent_type: str, extra_variables: dict | None = None) -> dict:
+def make_whatsapp_call(user_id: int, agent_type: str, extra_variables: dict | None = None,
+                       first_message: str | None = None) -> dict:
     """Blocking. Returns {"success": bool, "message": str} and, when ElevenLabs gives one, "conversation_id"."""
     def failed(message):
         return {"success": False, "message": message}
@@ -56,10 +58,10 @@ def make_whatsapp_call(user_id: int, agent_type: str, extra_variables: dict | No
         ).scalars().first()
         if not agent_id:
             return failed(f"The user's organization has no active {agent_type} agent")
-        template = find_template(db, TemplateTypeEnum.call_permission.value,
+        template = find_template(db, TemplateTypeEnum.general_permission.value,
                                  user.preferred_consultation_language, user.organization_id)
         if not template:
-            return failed("No active call_permission template for the user's language")
+            return failed("No active general_permission template for the user's language")
 
         language = user.preferred_consultation_language or "english"
         variables = {**construct_user_dynamic_variables(user), "last_name": user.last_name,
@@ -76,6 +78,9 @@ def make_whatsapp_call(user_id: int, agent_type: str, extra_variables: dict | No
         template_name = template.template_id
 
     variables = {k: "" if v is None else v for k, v in variables.items()}
+    agent_override = {"language": LANGUAGE_MAP.get(language.lower(), "en")}
+    if first_message:  # the agent must allow this override in its ElevenLabs security settings
+        agent_override["first_message"] = first_message
     body = {
         "whatsapp_phone_number_id": settings.META_WHATSAPP_PHONE_NUMBER_ID,
         "whatsapp_user_id": normalize_phone(phone_number),
@@ -84,7 +89,7 @@ def make_whatsapp_call(user_id: int, agent_type: str, extra_variables: dict | No
             meta_language(stored_language_code(template_name, language)),
         "agent_id": agent_id,
         "conversation_initiation_client_data": {
-            "conversation_config_override": {"agent": {"language": LANGUAGE_MAP.get(language.lower(), "en")}},
+            "conversation_config_override": {"agent": agent_override},
             "dynamic_variables": variables,
         },
     }

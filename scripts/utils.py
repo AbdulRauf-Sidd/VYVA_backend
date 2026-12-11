@@ -119,6 +119,23 @@ REMINDER_LATER_MESSAGES_MAP = {
           "No se preocupe. Seguiremos manteniendo el control.",
           "No pasa nada. Mañana es una nueva oportunidad."
         ]
+    },
+
+    "german": {
+        "yes": [
+            "In Ordnung. Ich erinnere Sie gleich noch einmal.",
+            "Verstanden. Ich schicke Ihnen in Kürze eine weitere Erinnerung.",
+            "Kein Problem. Ich melde mich bald wieder.",
+            "Alles klar. Ich erinnere Sie in einer kleinen Weile noch einmal.",
+            "Gut. Die nächste Erinnerung kommt bald."
+        ],
+        "no": [
+            "Das ist in Ordnung. Bitte nehmen Sie es ein, wenn Sie können.",
+            "Kein Problem. Sie können es noch einnehmen, wenn es nicht zu spät ist.",
+            "Danke für die Rückmeldung. Beim nächsten Mal klappt es wieder.",
+            "Alles gut. Wir bleiben gemeinsam dran.",
+            "Keine Sorge. Morgen ist eine neue Gelegenheit."
+        ]
     }
 }
 

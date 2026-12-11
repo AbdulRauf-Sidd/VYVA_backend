@@ -56,7 +56,7 @@ class Run:
 
     # ----- actions -----
     def send_template(self, user: User, flow: str, step: str, template_type: str, variables: dict,
-                      anchor: datetime, cap: bool = True) -> bool:
+                      anchor: datetime, cap: bool = True, actions: tuple = ()) -> bool:
         # Not on top of a reminder, session or call: try again 30-45 minutes later, when the flows
         # run afresh for this user, so the message only goes if its condition still holds.
         if eng.has_clash(self.db, user, self.now):
@@ -75,7 +75,9 @@ class Run:
             send_meta_template_by_type(
                 self.db, template_type=template_type, to_phone=user.phone_number,
                 language=user.preferred_consultation_language, organization_id=user.organization_id,
-                payload=variables,  # no buttons: the user replies in the chat, to the agent
+                payload=variables,
+                # one per quick-reply button, in the template's button order
+                button_payloads=[f"{eng.BUTTON_PREFIX}{flow}:{a}:{row.id}" for a in actions] or None,
             )
             row.status = "sent"
         except ValueError as e:
@@ -120,17 +122,42 @@ class Run:
 
 # ---------- flow 1: general engagement ----------
 
+GENERAL_BUTTONS = ("call_now", "remind")
+
+
+def pending_reminder(db, user_id: int, engaged_at: Optional[datetime], now: datetime):
+    """The general nudge the user asked to be reminded about, unless they have said something since."""
+    rows = eng.flow_rows(db, user_id, "general", now - timedelta(days=19))
+    nudge = next((r for r in reversed(rows) if r.step == "nudge"), None)
+    if not nudge or nudge.outcome != "remind" or not nudge.snooze_until:
+        return None
+    if any(r.step == "reminder" and r.sent_at > nudge.sent_at for r in rows):
+        return None
+    tapped = nudge.snooze_until - eng.REMIND_AFTER
+    # the tap itself is the latest thing we heard from them (allow for clock differences)
+    if engaged_at and engaged_at > tapped + timedelta(minutes=5):
+        return None
+    return nudge
+
+
 def flow_general(run: Run, users, engaged):
     for u in users:
         if (run.now - u.created_at).days < 14:
             continue  # new users are handled by the new-user flow
+        name = u.first_name or ""
+        asked = pending_reminder(run.db, u.id, engaged.get(u.id), run.now)
+        if asked:
+            if run.can_contact(u, "general"):  # the one-day snooze has to be over
+                run.send_template(u, "general", "reminder", TemplateTypeEnum.engagement_nudge.value, {1: name},
+                                  asked.anchor, actions=GENERAL_BUTTONS)
+            continue
         anchor = engaged.get(u.id) or u.created_at
         quiet_days = (run.now - anchor).days
         if quiet_days < 3 or not run.can_contact(u, "general"):
             continue
-        name = u.first_name or ""
-        if not run.done(u, "general", "nudge", anchor):
-            run.send_template(u, "general", "nudge", TemplateTypeEnum.engagement_nudge.value, {1: name}, anchor)
+        if not run.done(u, "general", "nudge", anchor) and not run.done(u, "general", "reminder", anchor):
+            run.send_template(u, "general", "nudge", TemplateTypeEnum.engagement_nudge.value, {1: name}, anchor,
+                              actions=GENERAL_BUTTONS)
         elif quiet_days >= 7 and not run.done(u, "general", "call", anchor):
             run.place_call(u, "general", "call", eng.text("first_general", u.preferred_consultation_language, name=name), anchor)
 
@@ -149,7 +176,8 @@ def flow_new_user(run: Run, users, engaged):
             continue
         name = u.first_name or ""
         if not run.done(u, "new_user", "welcome", u.created_at):
-            run.send_template(u, "new_user", "welcome", TemplateTypeEnum.engagement_welcome.value, {1: name}, u.created_at)
+            run.send_template(u, "new_user", "welcome", TemplateTypeEnum.engagement_welcome.value, {1: name}, u.created_at,
+                              actions=("call_now",))
         elif age >= timedelta(days=5) and not run.done(u, "new_user", "call", u.created_at):
             run.place_call(u, "new_user", "call", eng.text("first_new_user", u.preferred_consultation_language, name=name), u.created_at)
 
@@ -204,13 +232,13 @@ def flow_brain_coach(run: Run, users, engaged):
         if "nudge" not in steps:
             if run.can_contact(u, "brain_coach") and not _got_weekly_brain_report(run.db, u, run.now):
                 run.send_template(u, "brain_coach", "nudge", TemplateTypeEnum.engagement_brain_coach.value,
-                                  {1: u.first_name or ""}, anchor)
+                                  {1: u.first_name or ""}, anchor, actions=("start", "remind"))
             continue
         nudge = steps["nudge"]
         if nudge.outcome == "remind" and "reminder" not in steps:
             if run.can_contact(u, "brain_coach"):  # the one-day snooze has to be over
                 run.send_template(u, "brain_coach", "reminder", TemplateTypeEnum.engagement_brain_coach.value,
-                                  {1: u.first_name or ""}, anchor)
+                                  {1: u.first_name or ""}, anchor, actions=("start", "remind"))
             continue
         last = steps.get("reminder") or nudge
         if run.now - last.sent_at >= timedelta(days=5) and not run.dry_run:
@@ -264,7 +292,8 @@ def flow_medication(run: Run, users, engaged):
         if not run.done(u, "medication", "check", anchor):
             if run.can_contact(u, "medication", cap=False):
                 run.send_template(u, "medication", "check", TemplateTypeEnum.engagement_medication.value,
-                                  {1: u.first_name or ""}, anchor, cap=False)
+                                  {1: u.first_name or ""}, anchor, cap=False,
+                                  actions=("all_good", "change_times"))
         elif len(streak) >= 4 and not run.done(u, "medication", "caretaker", anchor):
             # Escalation: tell the caretaker (consent required). Off unless ENGAGEMENT_ESCALATION_ENABLED.
             if not settings.ENGAGEMENT_ESCALATION_ENABLED:

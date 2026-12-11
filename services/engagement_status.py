@@ -83,11 +83,14 @@ class _Status:
             return
         anchor = _aware(engaged.get(user.id)) or created
         done = self.history(user, "general", anchor)
-        if "nudge" not in done:
+        asked = flows.pending_reminder(self.db, user.id, _aware(engaged.get(user.id)), self.now)
+        if asked:
+            self.add(user, "general", "asked to be reminded", "reminder", self.now, TemplateTypeEnum.engagement_nudge)
+        elif "nudge" not in done and "reminder" not in done:
             self.add(user, "general", f"quiet since {self.local(user, anchor)}", "nudge after 3 quiet days",
                      anchor + timedelta(days=3), TemplateTypeEnum.engagement_nudge)
         elif "call" not in done:
-            self.add(user, "general", self.sent(user, done["nudge"]), "call after 7 quiet days",
+            self.add(user, "general", self.sent(user, done.get("reminder") or done["nudge"]), "call after 7 quiet days",
                      anchor + timedelta(days=7), blocked=None if settings.ENGAGEMENT_ESCALATION_ENABLED else CALLS_OFF)
         else:
             self.add(user, "general", self.sent(user, done["call"]), "nothing until the user engages again")
