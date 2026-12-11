@@ -29,7 +29,7 @@ from services.helpers import construct_user_dynamic_variables, construct_user_no
 
 from core.config import settings
 from services.whatsapp_service import whatsapp_service
-from services.checkin_whatsapp import checkin_channel, send_session_whatsapp
+from services.checkin_whatsapp import checkin_channel, resend_brain_coach_invite, send_session_whatsapp
 from services.meta_whatsapp_service import send_meta_template_by_type
 from scripts.medication_utils import create_medication_logs
 from services.openai_service import CallPlanContext, openai_service
@@ -528,6 +528,11 @@ def initiate_brain_coach_session(check_in_id: int, force_call: bool = False):
         logger.error(f"Error initiating brain coach session for check ID {check_in_id}: {e}")
     finally:
         db.close()
+
+@celery_app.task(name="remind_brain_coach")
+def remind_brain_coach(session_id: int):
+    resend_brain_coach_invite(session_id)
+
 
 @celery_app.task(name="initiate_check_up_call")
 def initiate_check_up_call(check_in_id: int, force_call: bool = False):
