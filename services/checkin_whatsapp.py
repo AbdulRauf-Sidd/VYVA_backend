@@ -1,7 +1,7 @@
 """
 Check-up and brain coach sessions delivered over WhatsApp, for users whose preferred communication
-channel is not the phone. A session is a single template message. The check-in has reply buttons, handled
-here; the brain coach invite has none, the user just replies to the agent.
+channel is not the phone. A session is a template message with a "Start call" button; tapping it places a
+WhatsApp call (handled here).
 """
 import re
 from datetime import datetime, timezone
@@ -12,7 +12,7 @@ from sqlalchemy import select
 from core.config import settings
 from core.database import SessionLocal
 from core.logging import get_logger
-from models.organization import TemplateTypeEnum
+from models.organization import AgentTypeEnum, TemplateTypeEnum
 from models.user import User
 from models.user_check_ins import (
     CheckInType, CheckinLogStatusEnum, ScheduledSession,
@@ -24,6 +24,8 @@ from services.meta_whatsapp_service import send_meta_template_by_type
 logger = get_logger(__name__)
 
 BUTTON_PREFIX = "ci:"
+# kind -> agent the "Start call" button calls
+CALLS = {"checkin": AgentTypeEnum.check_in.value, "brain_coach": AgentTypeEnum.brain_coach.value}
 PHONE_VALUES = {"phone", "call", "calls", "phone call", "voice", "telephone"}
 
 
@@ -43,15 +45,15 @@ def send_session_whatsapp(db, user: User, session: ScheduledSession, check_in_ty
         db.commit()
         return True
     if check_in_type == CheckInType.brain_coach.value:
-        kind, template_type, actions = "brain_coach", TemplateTypeEnum.brain_coach_invite.value, []
+        kind, template_type, actions = "brain_coach", TemplateTypeEnum.brain_coach_invite.value, ["start"]
     else:
-        kind, template_type, actions = "checkin", TemplateTypeEnum.checkin_whatsapp.value, ["fine", "help"]
+        kind, template_type, actions = "checkin", TemplateTypeEnum.checkin_whatsapp.value, ["start"]
     try:
         send_meta_template_by_type(
             db, template_type=template_type, to_phone=user.phone_number,
             language=user.preferred_consultation_language, organization_id=user.organization_id,
             payload={1: user.first_name or ""},
-            button_payloads=[f"{BUTTON_PREFIX}{kind}:{a}:{session.id}" for a in actions] or None,
+            button_payloads=[f"{BUTTON_PREFIX}{kind}:{a}:{session.id}" for a in actions],
         )
     except Exception as e:
         logger.error(f"WhatsApp {kind} for user {user.id} could not be sent: {e}")
@@ -80,6 +82,12 @@ def handle_button(payload: str, phone_digits: str) -> Optional[str]:
             return None
         lang = user.preferred_consultation_language
 
+        if action == "start" and kind in CALLS:
+            from services.whatsapp_call import make_whatsapp_call
+            result = make_whatsapp_call(user.id, CALLS[kind])
+            return eng.text("call_soon" if result["success"] else "call_failed", lang)
+
+        # "fine" and "help" are buttons on check-in messages sent before the call button
         if kind == "checkin":
             if action == "fine":
                 record_checkin_response(
@@ -100,9 +108,6 @@ def handle_button(payload: str, phone_digits: str) -> Optional[str]:
                 return eng.text("help_sent" if sent else "help_unreachable", lang)
 
         elif kind == "brain_coach":
-            if action == "start":
-                started = eng.start_checkin_session(db, user, CheckInType.brain_coach.value)
-                return eng.text("call_soon", lang) if started else None
             if action == "later":
                 return eng.text("snooze_ok", lang)
     return None
