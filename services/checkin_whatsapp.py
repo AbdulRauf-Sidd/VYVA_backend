@@ -26,13 +26,9 @@ logger = get_logger(__name__)
 BUTTON_PREFIX = "ci:"
 # kind -> agent the "Start call" button calls
 CALLS = {"checkin": AgentTypeEnum.check_in.value, "brain_coach": AgentTypeEnum.brain_coach.value}
-PHONE_VALUES = {"phone", "call", "calls", "phone call", "voice", "telephone"}
-
-
 def checkin_channel(user: User) -> str:
     """'phone' only if the user chose the phone; anything else, including nothing, is WhatsApp."""
-    value = (user.preferred_communication_channel or "").strip().lower()
-    return "phone" if value in PHONE_VALUES else "whatsapp"
+    return "phone" if user.preferred_communication_channel == "phone" else "whatsapp"
 
 
 def send_session_whatsapp(db, user: User, session: ScheduledSession, check_in_type: str) -> bool:
