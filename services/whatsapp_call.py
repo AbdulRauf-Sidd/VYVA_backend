@@ -38,6 +38,7 @@ def make_whatsapp_call(user_id: int, agent_type: str, extra_variables: dict | No
                        first_message: str | None = None) -> dict:
     """Blocking. Returns {"success": bool, "message": str} and, when ElevenLabs gives one, "conversation_id"."""
     def failed(message):
+        logger.error(f"WhatsApp {agent_type} call for user {user_id} failed: {message}")
         return {"success": False, "message": message}
 
     if agent_type not in AGENTS:
@@ -106,9 +107,6 @@ def make_whatsapp_call(user_id: int, agent_type: str, extra_variables: dict | No
                 error = str(data.get("message") or data)[:300]
     except Exception as e:
         error = str(e)[:300]
-    if error:
-        logger.error(f"WhatsApp {agent_type} call for user {user_id} failed: {error}")
-
     save_outbound_call_log(agent_id, phone_number, body, data, success, agent_type=agent_type, user_id=user_id)
     if not success:
         return failed(error)
