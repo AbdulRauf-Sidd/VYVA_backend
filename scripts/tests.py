@@ -580,3 +580,35 @@ def test_elevenlabs_whatsapp_call(user_id: int = 1, agent_type: str = "main_agen
         },
     })
     print(response.status_code, response.text)
+
+
+def test_send_session_whatsapp(user_id: int = 1, kind: str = "check_up_call"):
+    """
+    REAL send: the scheduled check-in (kind 'check_up_call') or brain coach invite (kind 'brain_coach') WhatsApp
+    message, to the user's own number so the buttons work. Creates a session row for the buttons to point at.
+        python -c "from scripts.tests import test_send_session_whatsapp; test_send_session_whatsapp(1, 'check_up_call')"
+        python -c "from scripts.tests import test_send_session_whatsapp; test_send_session_whatsapp(1, 'brain_coach')"
+    """
+    from datetime import datetime, timezone
+    from sqlalchemy import select
+    from core.config import settings
+    from models.user_check_ins import ScheduledSession, UserCheckin
+    from services.checkin_whatsapp import send_session_whatsapp
+
+    if not settings.WHATSAPP_INITIATION_ENABLED:
+        print("WHATSAPP_INITIATION_ENABLED is false: nothing would be sent")
+        return
+    with get_sync_session() as db:
+        user = db.get(User, user_id)
+        checkin = db.execute(
+            select(UserCheckin).where(UserCheckin.user_id == user_id, UserCheckin.check_in_type == kind)
+        ).scalars().first()
+        if not checkin:
+            print(f"User {user_id} has no {kind} check-in set up")
+            return
+        session = ScheduledSession(session_type=kind, scheduled_at=datetime.now(timezone.utc),
+                                   user_checkin_id=checkin.id, is_completed=False)
+        db.add(session)
+        db.commit()
+        sent = send_session_whatsapp(db, user, session, kind)
+        print(f"Sent to {user.phone_number}: {sent} (session {session.id}, status {session.status})")
