@@ -52,7 +52,7 @@ class CallPlanContext:
 
 class OpenAIService:
     def __init__(self):
-        self.model = settings.OPENAI_MODEL or "gpt-5-mini"
+        self.model = settings.OPENAI_MODEL or "gpt-6-luna"
         self.max_tokens = settings.OPENAI_MAX_TOKENS or 1200
         self.temperature = 1
         self._client = None

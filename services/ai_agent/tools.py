@@ -24,9 +24,11 @@ from core.logging import get_logger
 from mcp_tools import chat_history, general_features, medication, user, whatsapp_call  # noqa: F401  (registers the tools used here)
 from mcp_tools.mcp_instance import mcp
 from models.ai_agent import AiAgentPendingAction
+from models.eleven_labs_sessions import ElevenLabsSessions
 from models.medication import Medication, MedicationTime
 from models.user import User
 from models.whatsapp_messages import WhatsappMessage
+from scripts.utils import get_zoneinfo_safe
 
 logger = get_logger(__name__)
 
@@ -82,6 +84,14 @@ CONFIRMATION_TOOLS = [
         "name": "get_memories",
         "description": "Things remembered about the user from earlier conversations.",
         "parameters": {"type": "object", "properties": {}}}},
+    {"type": "function", "function": {
+        "name": "get_recent_calls",
+        "description": "Summaries of the user's recent phone and WhatsApp calls with Vyva (check-ins, brain coach, "
+                       "general chats), newest first, each with its date. Use it when the user refers to something "
+                       "they said or did on a call, or asks what was discussed.",
+        "parameters": {"type": "object", "properties": {
+            "limit": {"type": "integer", "description": "How many calls, 1-10. Default 5."},
+            "days": {"type": "integer", "description": "How far back, in days. Default 30."}}}}},
 ]
 OWN_TOOL_NAMES = {tool["function"]["name"] for tool in CONFIRMATION_TOOLS}
 
@@ -142,6 +152,8 @@ class AgentTools:
             return await self.cancel_action(**arguments)
         if name == "get_memories":
             return await self.get_memories()
+        if name == "get_recent_calls":
+            return await self.get_recent_calls(**arguments)
         rule = AGENT_TOOL_RULES.get(name)
         if not rule:
             raise ToolError(f"Unknown tool {name}")
@@ -183,6 +195,24 @@ class AgentTools:
         except Exception as e:
             logger.warning(f"AI agent memories unavailable for user {self.user.id}: {e}")
             return {"memories": [], "note": "memories are unavailable right now"}
+
+    async def get_recent_calls(self, limit: int = 5, days: int = 30):
+        """Summaries of the user's recent calls, from the sessions saved after each ElevenLabs call."""
+        limit = max(1, min(int(limit), 10))
+        since = datetime.now(timezone.utc) - timedelta(days=max(1, min(int(days), 365)))
+        zone = get_zoneinfo_safe(self.user.timezone)
+        async with AsyncSessionLocal() as db:
+            calls = (await db.execute(
+                select(ElevenLabsSessions).where(
+                    ElevenLabsSessions.user_id == self.user.id, ElevenLabsSessions.summary.isnot(None),
+                    ElevenLabsSessions.created >= since,
+                ).order_by(ElevenLabsSessions.created.desc()).limit(limit)
+            )).scalars().all()
+        return {"calls": [{
+            "date": call.created.astimezone(zone).strftime("%a %d %b %Y, %H:%M"),
+            "type": call.agent_type, "direction": call.direction, "duration_seconds": call.duration,
+            "summary": call.summary,
+        } for call in calls]}
 
     # ---------- proposing, confirming and dropping changes ----------
 

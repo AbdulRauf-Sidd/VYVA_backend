@@ -694,3 +694,47 @@ def test_transcribe_voice_note(path: str, language_code: str = None):
     mime_type = mimetypes.guess_type(path)[0] or "audio/ogg"
     with open(path, "rb") as audio_file:
         print(asyncio.run(transcribe_audio(audio_file.read(), mime_type, language_code)))
+
+
+def test_list_mem0_memories(user_count: int = 15):
+    """Prints the mem0 memories of the most recently created users. Read-only."""
+    from sqlalchemy import select
+    from core.database import SessionLocal
+    from models.user import User
+    from services.mem0 import get_mem0_client
+
+    with SessionLocal() as db:
+        users = db.execute(select(User).order_by(User.id.desc()).limit(user_count)).scalars().all()
+        users = [(user.id, user.full_name or user.first_name) for user in users]
+
+    client = get_mem0_client()
+    for user_id, name in users:
+        memories = client.get_all(filters={"user_id": str(user_id)}).get("results", [])
+        print(f"\n=== User {user_id} ({name}): {len(memories)} memories ===")
+        for memory in memories:
+            print(f"  {(memory.get('created_at') or '')[:10]}  {memory.get('memory')}")
+
+
+def test_generate_call_plan(user_id: int = 1, kind: str = "check_in"):
+    """Generates a real call plan with the configured model and prints it. kind: check_in | brain_coach | medication_reminder.
+    The plan is saved to the user's plan history, like a real one."""
+    from core.config import settings
+    from core.database import SessionLocal
+    from models.user import User
+    from scripts.utils import (
+        generate_brain_coach_conversation_plan, generate_check_up_conversation_plan,
+        generate_medication_reminder_conversation_plan,
+    )
+    from services.openai_service import openai_service
+
+    generators = {
+        "check_in": generate_check_up_conversation_plan,
+        "brain_coach": generate_brain_coach_conversation_plan,
+        "medication_reminder": generate_medication_reminder_conversation_plan,
+    }
+    with SessionLocal() as db:
+        user = db.get(User, user_id)
+        db.expunge(user)
+    print(f"Model: {openai_service.model} (OPENAI_MODEL={settings.OPENAI_MODEL!r}; a model on the Prompts row overrides both)")
+    plan = generators[kind](user)
+    print(plan if plan else "No plan returned. The error is in the log lines above.")
