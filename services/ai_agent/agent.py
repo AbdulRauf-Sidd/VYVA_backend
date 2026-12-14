@@ -161,7 +161,7 @@ async def ask_model_until_it_answers(user: User, run_id: str, dry_run: bool = Fa
         try:
             completion = await get_openai_client().chat.completions.create(
                 model=settings.AI_AGENT_MODEL, messages=messages, tools=await get_tool_definitions(),
-                max_completion_tokens=settings.AI_AGENT_MAX_TOKENS,
+                max_completion_tokens=settings.AI_AGENT_MAX_TOKENS, reasoning_effort=settings.AI_AGENT_REASONING_EFFORT,
             )
         except Exception as e:
             logger.error(f"AI agent model call failed for user {user.id}: {e}", exc_info=True)

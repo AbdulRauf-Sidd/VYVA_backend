@@ -206,6 +206,7 @@ class Settings(BaseSettings):
     AI_AGENT_ENABLED: bool = Field(default=False, env="AI_AGENT_ENABLED")
     AI_AGENT_MODEL: str = Field(default="gpt-6-luna", env="AI_AGENT_MODEL")
     AI_AGENT_TRANSCRIPTION_MODEL: str = Field(default="gpt-4o-transcribe", env="AI_AGENT_TRANSCRIPTION_MODEL")
+    AI_AGENT_REASONING_EFFORT: str = "none"  # gpt-6-luna only allows function tools on chat completions with "none"
     AI_AGENT_MAX_TOKENS: int = Field(default=2000, env="AI_AGENT_MAX_TOKENS")
     AI_AGENT_MAX_ROUNDS: int = Field(default=6, env="AI_AGENT_MAX_ROUNDS")  # model calls per reply
     AI_AGENT_DEBOUNCE_SECONDS: float = Field(default=3.0, env="AI_AGENT_DEBOUNCE_SECONDS")  # wait for a burst of messages
