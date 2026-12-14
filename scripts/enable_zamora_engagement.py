@@ -1,5 +1,5 @@
 """
-Turn engagement outreach on for all existing Zamora users. Dry run unless --apply is given.
+Turn engagement outreach on for all active Zamora users. Dry run unless --apply is given.
 
     python -m scripts.enable_zamora_engagement           # only lists who would change
     python -m scripts.enable_zamora_engagement --apply   # makes the change
@@ -24,7 +24,11 @@ def main(apply: bool):
             print(f"No organization named {ORGANIZATION_NAME}")
             return
         users = db.execute(
-            select(User).where(User.organization_id == organization.id, User.engagement_outreach.is_(False))
+            select(User).where(
+                User.organization_id == organization.id,
+                User.is_active.is_(True),
+                User.engagement_outreach.isnot(True),
+            )
             .order_by(User.id)
         ).scalars().all()
         for user in users:

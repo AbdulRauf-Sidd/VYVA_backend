@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from core.config import settings
 from core.database import get_db
 from services import checkin_whatsapp
+from services.ai_agent.agent import answer_whatsapp_message, run_in_background
 from services.engagement import BUTTON_PREFIX, handle_button
 from services.whatsapp_message_log import log_incoming, update_status
 from services.whatsapp_reply_handler import handle_button_payload
@@ -77,6 +78,8 @@ async def receive_webhook(request: Request, db: AsyncSession = Depends(get_db)):
                     await asyncio.to_thread(log_incoming, message)
                     button_payload = _button_payload(message)
                     if not button_payload:
+                        if message.get("type") in ("text", "audio"):  # audio: voice notes
+                            run_in_background(answer_whatsapp_message(message["from"]))
                         continue
 
                     phone_number = "+" + message["from"]

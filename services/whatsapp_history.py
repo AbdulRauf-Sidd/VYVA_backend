@@ -25,7 +25,7 @@ SECRET_TEMPLATE_TYPES = (  # codes and login links
 )
 
 
-def _digits(phone: str | None) -> str:
+def digits_only(phone: str | None) -> str:
     return re.sub(r"\D", "", phone or "")
 
 
@@ -33,20 +33,22 @@ def _aware(value: datetime) -> datetime:
     return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
 
 
-def _table_text(row, secret_names) -> str | None:
+def describe_whatsapp_row(row, secret_names) -> str | None:
     if row.message_type == "template":
         if row.template_name in secret_names:
             return None
         params = ((row.payload or {}).get("params") or {}).values()
         text = f"[template message '{row.template_name}'"
         return text + (f" with: {', '.join(str(p) for p in params)}]" if params else "]")
+    if row.message_type == "audio" and row.body:
+        return f"[voice note] {row.body}"
     return row.body or (f"[{row.message_type}]" if row.message_type else None)
 
 
 async def whatsapp_messages_for(db, phone_number: str, since: datetime | None = None,
                                 before: datetime | None = None) -> list[tuple]:
     """The newest MAX_MESSAGES (time, sender, text) in the window, oldest first."""
-    digits = _digits(phone_number)
+    digits = digits_only(phone_number)
     if not digits:
         return []
     secret_names = set((await db.execute(
@@ -63,7 +65,7 @@ async def whatsapp_messages_for(db, phone_number: str, since: datetime | None = 
         query = query.where(table.created_at < before)
     rows = (await db.execute(query.order_by(table.created_at.desc()).limit(MAX_MESSAGES))).scalars().all()
     messages = [
-        (_aware(row.created_at), "User" if row.direction == "in" else "Vyva", _table_text(row, secret_names))
+        (_aware(row.created_at), "User" if row.direction == "in" else "Vyva", describe_whatsapp_row(row, secret_names))
         for row in rows
     ]
     return sorted((m for m in messages if m[2]), key=lambda m: m[0])
@@ -91,7 +93,7 @@ async def whatsapp_history_context(db, phone_number: str | None, user=None) -> s
 
 async def older_whatsapp_messages(db, phone_number: str, before: str | None = None) -> dict:
     """A page of messages older than `before` (ISO date or date-time, user's timezone unless it says otherwise)."""
-    digits = _digits(phone_number)
+    digits = digits_only(phone_number)
     user = (await db.execute(select(User).where(User.phone_number == f"+{digits}"))).scalars().first()
     cutoff = None
     if before:

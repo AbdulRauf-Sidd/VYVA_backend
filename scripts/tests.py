@@ -612,3 +612,85 @@ def test_send_session_whatsapp(user_id: int = 1, kind: str = "check_up_call"):
         db.commit()
         sent = send_session_whatsapp(db, user, session, kind)
         print(f"Sent to {user.phone_number}: {sent} (session {session.id}, status {session.status})")
+
+
+def test_ai_agent(user_id: int, messages):
+    """
+    Runs one message, or a list of them in order, through the WhatsApp AI agent as if the user had sent them,
+    and prints what it did. Uses OpenAI for real. Nothing is sent to WhatsApp and no change is applied (a
+    confirmed change is only reported). The rows it creates are removed afterwards.
+        python -c "from scripts.tests import test_ai_agent; test_ai_agent(1, ['what medications do I take?'])"
+        python -c "from scripts.tests import test_ai_agent; test_ai_agent(1, ['add aspirin 100mg at 8am', 'yes'])"
+    """
+    import asyncio
+    import re
+    import uuid
+    from sqlalchemy import delete, func, select
+    from core.database import AsyncSessionLocal
+    from models.ai_agent import AiAgentMessage, AiAgentPendingAction, AiAgentState
+    from models.whatsapp_messages import WhatsappMessage
+    from services.ai_agent.agent import answer_whatsapp_message
+
+    messages = [messages] if isinstance(messages, str) else messages
+
+    async def run():
+        async with AsyncSessionLocal() as db:
+            user = await db.get(User, user_id)
+            digits = re.sub(r"\D", "", user.phone_number or "")
+            top = lambda column: select(func.coalesce(func.max(column), 0))
+            before_ai = (await db.execute(top(AiAgentMessage.id))).scalar_one()
+            before_pending = (await db.execute(top(AiAgentPendingAction.id))).scalar_one()
+            state = await db.get(AiAgentState, user_id)
+            before_state = state.last_message_id if state else None
+        seen = before_ai
+        try:
+            for text in messages:
+                async with AsyncSessionLocal() as db:
+                    db.add(WhatsappMessage(direction="in", phone_number=digits, user_id=user_id, message_type="text",
+                                           wa_message_id=f"test-{uuid.uuid4()}", body=text, status="received"))
+                    await db.commit()
+                print(f"\nUser: {text}")
+                await answer_whatsapp_message(digits, dry_run=True)
+                async with AsyncSessionLocal() as db:
+                    rows = (await db.execute(select(AiAgentMessage).where(
+                        AiAgentMessage.user_id == user_id, AiAgentMessage.id > seen, AiAgentMessage.role != "user"
+                    ).order_by(AiAgentMessage.id))).scalars().all()
+                for row in rows:
+                    seen = max(seen, row.id)
+                    if row.role == "tool":
+                        print(f"   {row.tool_name} [{row.status}, {row.duration_ms} ms] -> {row.content['content'][:200]}")
+                    elif row.content.get("tool_calls"):
+                        for call in row.content["tool_calls"]:
+                            print(f"   calls {call['function']['name']}({call['function']['arguments']})")
+                    else:
+                        print(f"Agent: {row.content['content']}")
+        finally:
+            async with AsyncSessionLocal() as db:
+                await db.execute(delete(AiAgentMessage).where(AiAgentMessage.user_id == user_id, AiAgentMessage.id > before_ai))
+                await db.execute(delete(AiAgentPendingAction).where(
+                    AiAgentPendingAction.user_id == user_id, AiAgentPendingAction.id > before_pending))
+                await db.execute(delete(WhatsappMessage).where(
+                    WhatsappMessage.user_id == user_id, WhatsappMessage.wa_message_id.like("test-%")))
+                state = await db.get(AiAgentState, user_id)
+                if state and before_state is None:
+                    await db.delete(state)
+                elif state:
+                    state.last_message_id = before_state
+                await db.commit()
+
+    asyncio.run(run())
+
+
+def test_transcribe_voice_note(path: str, language_code: str = None):
+    """
+    Transcribes an audio file with OpenAI exactly as voice notes are, to check the format is accepted. Real call.
+    WhatsApp voice notes are .ogg (Opus): save one from the chat and pass its path.
+        python -c "from scripts.tests import test_transcribe_voice_note; test_transcribe_voice_note('/tmp/note.ogg', 'es')"
+    """
+    import asyncio
+    import mimetypes
+    from services.ai_agent.voice_notes import transcribe_audio
+
+    mime_type = mimetypes.guess_type(path)[0] or "audio/ogg"
+    with open(path, "rb") as audio_file:
+        print(asyncio.run(transcribe_audio(audio_file.read(), mime_type, language_code)))

@@ -11,6 +11,7 @@ class PromptTypeEnum(str, PyEnum):
     conversation_plan = "conversation_plan"
     medication_reminder_plan = "medication_reminder_plan"
     brain_coach_plan = "brain_coach_plan"
+    whatsapp_agent = "whatsapp_agent"  # system prompt of the AI agent that answers on WhatsApp
 
 
 class UserConversationPlan(Base):
