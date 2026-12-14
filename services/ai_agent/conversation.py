@@ -38,9 +38,19 @@ def describe_message_sent_outside_agent(row: WhatsappMessage, secret_template_na
     if not text:
         return None
     if row.direction == "in":
-        return {"role": "user", "content": text if row.message_type == "text" else f"[{text}]"}
+        sent_at = as_utc(row.created_at).astimezone(zone)
+        return {"role": "user", "content": f"[{sent_at:%a %d %b, %H:%M}] " + (text if row.message_type == "text" else f"[{text}]")}
     sent_at = row.created_at.astimezone(zone)
     return {"role": "assistant", "content": f"[Sent automatically by Vyva at {sent_at:%d %b %H:%M}: {text}]"}
+
+
+def with_send_time(entry: AiAgentMessage, zone) -> dict:
+    """The stored message, with a user's message starting with when it was sent, e.g. "[Mon 15 Dec, 09:12] ..."."""
+    message = entry.content
+    if message.get("role") != "user" or not isinstance(message.get("content"), str):
+        return message
+    sent_at = as_utc(entry.created_at).astimezone(zone)
+    return {**message, "content": f"[{sent_at:%a %d %b, %H:%M}] {message['content']}"}
 
 
 def as_utc(moment: datetime) -> datetime:
@@ -69,7 +79,7 @@ async def build_conversation(db, user: User) -> list[dict]:
         ).order_by(WhatsappMessage.id.desc()).limit(MAX_ENTRIES)
     )).scalars().all()
 
-    timeline = [(entry.created_at, entry.id, entry.content) for entry in transcript]
+    timeline = [(entry.created_at, entry.id, with_send_time(entry, zone)) for entry in transcript]
     for row in whatsapp_rows:
         if row.wa_message_id in ids_in_transcript:
             continue

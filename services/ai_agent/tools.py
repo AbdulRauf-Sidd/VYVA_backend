@@ -21,7 +21,7 @@ from sqlalchemy import func, select
 
 from core.database import AsyncSessionLocal
 from core.logging import get_logger
-from mcp_tools import chat_history, medication, user, whatsapp_call  # noqa: F401  (registers the tools used here)
+from mcp_tools import chat_history, general_features, medication, user, whatsapp_call  # noqa: F401  (registers the tools used here)
 from mcp_tools.mcp_instance import mcp
 from models.ai_agent import AiAgentPendingAction
 from models.medication import Medication, MedicationTime
@@ -51,6 +51,7 @@ class ToolRule:
 
 
 AGENT_TOOL_RULES = {
+    "web_search": ToolRule(inject=("user_id",)),  # user_id only picks the search country
     "retrieve_user_medications": ToolRule(inject=("user_id",)),
     "retrieve_user_profile": ToolRule(inject=("phone_number",), wrapper="input"),
     "retrieve_user_health_profile": ToolRule(inject=("user_id",), wrapper="input"),
