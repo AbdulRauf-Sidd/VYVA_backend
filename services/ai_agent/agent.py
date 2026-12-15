@@ -21,7 +21,7 @@ from core.logging import get_logger
 from models.ai_agent import AiAgentMessage, AiAgentState
 from models.user import User
 from models.whatsapp_messages import WhatsappMessage
-from services.ai_agent import conversation
+from services.ai_agent import conversation, responses_api
 from services.ai_agent.clients import get_openai_client, get_redis_client
 from services.ai_agent.tools import AgentTools, get_tool_definitions, run_tool_call
 from services.ai_agent.voice_notes import transcribe_waiting_voice_notes
@@ -157,31 +157,38 @@ async def ask_model_until_it_answers(user: User, run_id: str, dry_run: bool = Fa
     for _ in range(settings.AI_AGENT_MAX_ROUNDS):
         async with AsyncSessionLocal() as db:
             system_prompt = await conversation.build_system_prompt(db, user)
-            messages = [{"role": "system", "content": system_prompt}] + await conversation.build_conversation(db, user)
+            messages = await conversation.build_conversation(db, user)
         try:
-            completion = await get_openai_client().chat.completions.create(
-                model=settings.AI_AGENT_MODEL, messages=messages, tools=await get_tool_definitions(),
-                max_completion_tokens=settings.AI_AGENT_MAX_TOKENS, reasoning_effort=settings.AI_AGENT_REASONING_EFFORT,
+            response = await get_openai_client().responses.create(
+                model=settings.AI_AGENT_MODEL, instructions=system_prompt,
+                input=responses_api.to_input_items(messages),
+                tools=responses_api.to_tools(await get_tool_definitions()),
+                reasoning={"effort": settings.AI_AGENT_REASONING_EFFORT},
+                max_output_tokens=settings.AI_AGENT_MAX_TOKENS,  # includes the tokens spent reasoning
+                store=False,  # we keep the conversation ourselves
             )
         except Exception as e:
             logger.error(f"AI agent model call failed for user {user.id}: {e}", exc_info=True)
             return apology
-        model_message = completion.choices[0].message
-        if not model_message.tool_calls:
-            return (model_message.content or "").strip() or apology
+        tool_calls = [item for item in response.output if item.type == "function_call"]
+        reply = (response.output_text or "").strip()
+        if not tool_calls:
+            if not reply:
+                logger.warning(f"AI agent: empty answer for user {user.id} (response status {response.status})")
+            return reply or apology
 
         await save_transcript_entry(user.id, run_id, "assistant", {
-            "role": "assistant", "content": model_message.content,
-            "tool_calls": [{"id": call.id, "type": "function",
-                            "function": {"name": call.function.name, "arguments": call.function.arguments}}
-                           for call in model_message.tool_calls],
+            "role": "assistant", "content": reply or None,
+            "tool_calls": [{"id": call.call_id, "type": "function",
+                            "function": {"name": call.name, "arguments": call.arguments}}
+                           for call in tool_calls],
         })
-        for call in model_message.tool_calls:
+        for call in tool_calls:
             started_at = datetime.now(timezone.utc)
-            outcome = await run_tool_call(tools, call.function.name, call.function.arguments)
+            outcome = await run_tool_call(tools, call.name, call.arguments)
             await save_transcript_entry(
-                user.id, run_id, "tool", {"role": "tool", "tool_call_id": call.id, "content": outcome.output_json},
-                tool_name=call.function.name, status=outcome.status, error=outcome.error,
+                user.id, run_id, "tool", {"role": "tool", "tool_call_id": call.call_id, "content": outcome.output_json},
+                tool_name=call.name, status=outcome.status, error=outcome.error,
                 duration_ms=int((datetime.now(timezone.utc) - started_at).total_seconds() * 1000),
             )
     logger.warning(f"AI agent: user {user.id} used all {settings.AI_AGENT_MAX_ROUNDS} model rounds")

@@ -1,11 +1,17 @@
 """List the WhatsApp templates approved in Meta, for importing into the templates table."""
 
+import logging
 import re
+import time
 
 import httpx
 
 from core.config import settings
 from services.meta_whatsapp_service import META_LANGUAGE_MAP
+
+logger = logging.getLogger(__name__)
+CACHE_SECONDS = 600
+_cache = {"expires": 0.0, "templates": []}
 
 _REPO_LANGUAGE = {code: name for name, code in META_LANGUAGE_MAP.items()}
 
@@ -54,3 +60,15 @@ async def fetch_meta_templates() -> list:
     except (httpx.HTTPError, ValueError) as e:
         raise RuntimeError(f"Could not reach Meta: {type(e).__name__}")
     return sorted(templates, key=lambda t: (t["name"], t["code"]))
+
+
+async def cached_meta_templates() -> list:
+    """The template list, fetched at most every 10 minutes. If Meta is unreachable, the last known list."""
+    if time.monotonic() >= _cache["expires"]:
+        try:
+            _cache["templates"] = await fetch_meta_templates()
+            _cache["expires"] = time.monotonic() + CACHE_SECONDS
+        except RuntimeError as e:
+            logger.warning(f"Template texts unavailable: {e}")
+            _cache["expires"] = time.monotonic() + 60
+    return _cache["templates"]
