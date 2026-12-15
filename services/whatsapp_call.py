@@ -19,7 +19,7 @@ from scripts.utils import (
 )
 from services.elevenlabs_service import save_outbound_call_log
 from services.helpers import construct_user_dynamic_variables
-from services.meta_whatsapp_service import find_template, meta_language, normalize_phone, stored_language_code
+from services.meta_whatsapp_service import find_template, meta_language, normalize_phone
 
 logger = logging.getLogger(__name__)
 
@@ -77,6 +77,7 @@ def make_whatsapp_call(user_id: int, agent_type: str, extra_variables: dict | No
                 logger.error(f"Failed to generate {agent_type} conversation plan for user {user_id}: {e}")
         phone_number = user.phone_number
         template_name = template.template_id
+        template_language_code = meta_language(template.meta_language or language)  # from the row actually chosen
 
     variables = {k: "" if v is None else v for k, v in variables.items()}
     agent_override = {"language": LANGUAGE_MAP.get(language.lower(), "en")}
@@ -86,8 +87,7 @@ def make_whatsapp_call(user_id: int, agent_type: str, extra_variables: dict | No
         "whatsapp_phone_number_id": settings.META_WHATSAPP_PHONE_NUMBER_ID,
         "whatsapp_user_id": normalize_phone(phone_number),
         "whatsapp_call_permission_request_template_name": template_name,
-        "whatsapp_call_permission_request_template_language_code":
-            meta_language(stored_language_code(template_name, language)),
+        "whatsapp_call_permission_request_template_language_code": template_language_code,
         "agent_id": agent_id,
         "conversation_initiation_client_data": {
             "conversation_config_override": {"agent": agent_override},
@@ -99,7 +99,7 @@ def make_whatsapp_call(user_id: int, agent_type: str, extra_variables: dict | No
     try:
         response = requests.post(URL, headers={"xi-api-key": settings.ELEVENLABS_API_KEY}, json=body, timeout=30)
         if response.status_code >= 400:
-            error = f"ElevenLabs returned {response.status_code}: {response.text[:300]}"
+            error = f"ElevenLabs returned {response.status_code}: {response.text[:700]}"
         else:
             data = response.json()
             success = data.get("success") is not False

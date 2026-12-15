@@ -116,7 +116,7 @@ class _Status:
         if not checkin:
             return
         anchor = _aware(last_session or checkin.created_at)
-        done = self.history(user, "brain_coach", max(anchor, self.now - timedelta(days=19)))
+        done = self.history(user, "brain_coach", max(anchor, self.now - timedelta(days=eng.BRAIN_COACH_TRACK_DAYS)))
         quiet = f"no session since {self.local(user, anchor)}"
         template = TemplateTypeEnum.engagement_brain_coach
         if "pause" in done:
@@ -126,8 +126,8 @@ class _Status:
         elif "nudge" not in done:
             blocked = ("got the weekly brain coach report in the last 3 days"
                        if flows._got_weekly_brain_report(self.db, user, self.now) else None)
-            self.add(user, "brain_coach", quiet, "nudge after 5 days without a session",
-                     anchor + timedelta(days=5), template, blocked)
+            self.add(user, "brain_coach", quiet, f"nudge after {eng.BRAIN_COACH_QUIET_DAYS} days without a session",
+                     anchor + timedelta(days=eng.BRAIN_COACH_QUIET_DAYS), template, blocked)
         elif done["nudge"].outcome == "remind" and "reminder" not in done:
             self.add(user, "brain_coach", self.sent(user, done["nudge"]), "reminder", self.now, template)
         else:
@@ -146,12 +146,12 @@ class _Status:
         count = f"{len(streak)} unconfirmed reminder(s) in a row"
         done = self.history(user, "medication", _aware(streak[-1]))
         if "check" not in done:
-            enough = len(streak) >= 2
-            self.add(user, "medication", count, "message after 2 in a row", self.now if enough else None,
+            enough = len(streak) >= eng.MEDICATION_UNCONFIRMED_BEFORE_MESSAGE
+            self.add(user, "medication", count, f"message after {eng.MEDICATION_UNCONFIRMED_BEFORE_MESSAGE} in a row", self.now if enough else None,
                      TemplateTypeEnum.engagement_medication, cap=False)
         elif "caretaker" not in done:
-            self.add(user, "medication", f"{count}, {self.sent(user, done['check'])}", "caretaker alert after 4 in a row",
-                     self.now if len(streak) >= 4 else None, cap=False,
+            self.add(user, "medication", f"{count}, {self.sent(user, done['check'])}", f"caretaker alert after {eng.MEDICATION_UNCONFIRMED_BEFORE_CARETAKER} in a row",
+                     self.now if len(streak) >= eng.MEDICATION_UNCONFIRMED_BEFORE_CARETAKER else None, cap=False,
                      blocked=None if settings.ENGAGEMENT_ESCALATION_ENABLED else CARETAKER_OFF)
         else:
             self.add(user, "medication", self.sent(user, done["caretaker"]), "nothing until a reminder is confirmed")

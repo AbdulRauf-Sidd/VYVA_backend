@@ -30,6 +30,10 @@ logger = get_logger(__name__)
 BUTTON_PREFIX = "eng:"
 # "Remind me later" sends again the next day. Under 24h, so the hourly run lands at about the same time.
 REMIND_AFTER = timedelta(hours=23)
+MEDICATION_UNCONFIRMED_BEFORE_MESSAGE = 5    # reminders in a row nobody confirmed
+MEDICATION_UNCONFIRMED_BEFORE_CARETAKER = 8
+BRAIN_COACH_QUIET_DAYS = 10                  # days without a session before the nudge
+BRAIN_COACH_TRACK_DAYS = BRAIN_COACH_QUIET_DAYS + 14  # a finished track (nudge, reminder, 14-day pause) stays closed
 
 # Copy for follow-up replies and call openings. English, Spanish and German; others fall back to English.
 COPY: Dict[str, Dict[str, str]] = {

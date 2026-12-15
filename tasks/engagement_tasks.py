@@ -222,10 +222,10 @@ def flow_brain_coach(run: Run, users, engaged):
         if not checkin:
             continue
         anchor = last_session.get(u.id) or checkin.created_at
-        if (run.now - anchor).days < 5:
+        if (run.now - anchor).days < eng.BRAIN_COACH_QUIET_DAYS:
             continue
-        # A finished track (nudge, reminder, pause) stays closed for 19 days: 5 days of silence + 14 paused.
-        rows = eng.flow_rows(run.db, u.id, "brain_coach", max(anchor, run.now - timedelta(days=19)))
+        # A finished track (nudge, reminder, pause) stays closed until the pause is over.
+        rows = eng.flow_rows(run.db, u.id, "brain_coach", max(anchor, run.now - timedelta(days=eng.BRAIN_COACH_TRACK_DAYS)))
         steps = {r.step: r for r in rows}
         if "pause" in steps:
             continue
@@ -259,7 +259,7 @@ def _med_batches(db, user_id: int, now: datetime):
             MedicationLog.created_at < now - timedelta(hours=2),  # grace period to reply
             MedicationLog.created_at > now - timedelta(days=14),
         )
-        .group_by("m").order_by(desc("m")).limit(8)
+        .group_by("m").order_by(desc("m")).limit(eng.MEDICATION_UNCONFIRMED_BEFORE_CARETAKER + 4)
     ).all()
 
 
@@ -279,7 +279,7 @@ def flow_medication(run: Run, users, engaged):
             if not all_unconfirmed:
                 break
             streak.append(minute)
-        if len(streak) < 2:
+        if len(streak) < eng.MEDICATION_UNCONFIRMED_BEFORE_MESSAGE:
             continue
         if run.db.execute(
             select(MedicationLog.id).where(
@@ -294,7 +294,7 @@ def flow_medication(run: Run, users, engaged):
                 run.send_template(u, "medication", "check", TemplateTypeEnum.engagement_medication.value,
                                   {1: u.first_name or ""}, anchor, cap=False,
                                   actions=("all_good", "change_times"))
-        elif len(streak) >= 4 and not run.done(u, "medication", "caretaker", anchor):
+        elif len(streak) >= eng.MEDICATION_UNCONFIRMED_BEFORE_CARETAKER and not run.done(u, "medication", "caretaker", anchor):
             # Escalation: tell the caretaker (consent required). Off unless ENGAGEMENT_ESCALATION_ENABLED.
             if not settings.ENGAGEMENT_ESCALATION_ENABLED:
                 if run.dry_run:
